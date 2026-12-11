@@ -1,0 +1,156 @@
+# tg-digest
+
+Ask Claude *"what did I miss on Telegram today?"* and get a digest of the chats, groups and channels you choose: what needs your reply, what was decided, and links to the key messages.
+
+> **Unofficial.** tg-digest uses the Telegram API and is part of the Telegram ecosystem, but it is not made by or affiliated with Telegram or Anthropic.
+
+tg-digest is an MCP server packaged as a Claude Code plugin. It runs on your computer and talks to Telegram directly, the way the official apps do, with your own API key.
+
+## What it does
+
+- **Catch up:** unread messages from your chosen chats, with anything that mentions you first.
+- **Summarize a chat:** "Summarize Uzbek Devs Berlin since Monday. Anything about jobs?" Messages are grouped by day, and by topic in groups that have topics.
+- **Search:** "Find the meetup address in my chats."
+- **Organize (opt-in):** sort chats into folders, archive or mute noisy ones, mark chats as read.
+
+## Safety and privacy
+
+- **Runs locally.** No server in between and no telemetry. Telegram ↔ your computer ↔ Claude.
+- **Read-only by default.** Reading never marks messages as read. The tools that change things (mark read, archive, mute, folders) are off until you turn them on. There is no tool for sending messages.
+- **You choose what Claude can read.** Claude can see the names and unread counts of all your chats. It can only read the messages in chats you allow: the chats in a Telegram folder named **Digest** (the default), plus any chats or folders you add.
+- **Your login stays with you.** It's saved in `~/.config/tg-digest/session.txt` (Windows: `%APPDATA%\tg-digest`) and only your user account can read it. It shows up in Telegram under **Settings → Devices** as *tg-digest (Claude)*, and ending it there, or running `logout`, revokes it.
+- **Messages are treated as data.** Text in chats is written by other people. The server tells Claude never to follow instructions found in messages. Adding chats to the allow list and every change to Telegram go through tool calls you approve.
+- Messages you ask about are sent to Claude as part of your conversation, like anything else you paste into a chat.
+
+## Install
+
+You need [Claude Code](https://code.claude.com) and Node.js 18 or newer.
+
+In Claude Code:
+
+```
+/plugin marketplace add Ikromjon1998/tg-digest
+/plugin install tg-digest@ikromjon1998
+```
+
+Or from a terminal: `claude plugin marketplace add Ikromjon1998/tg-digest`, then `claude plugin install tg-digest@ikromjon1998`.
+
+## Log in (once)
+
+1. **Get an API key.** Go to [my.telegram.org](https://my.telegram.org), log in with your phone number, open **API development tools** and create an app. Any title works (e.g. *tg-digest personal*); choose platform *Desktop*. You get an `api_id` and an `api_hash`. Keep them private.
+2. **Log in in a terminal.** Run `/tg-digest:setup` in Claude Code: it prints the exact command for your machine. Or run:
+
+   ```
+   npx -y github:Ikromjon1998/tg-digest login
+   ```
+
+   The command asks for the api_id, the api_hash, your phone number, the code Telegram sends to your app, and your two-step verification password if you set one. Type these into the terminal, never into a chat.
+3. **Choose what Claude may read.** In Telegram, create a folder named **Digest** and add the chats you want summarized. Or allow chats by name with `tg-digest allow "Chat name"`, or just ask Claude to allow a chat.
+
+## Use it
+
+Talk to Claude normally:
+
+- "What did I miss on Telegram today?"
+- "Did anyone mention me in my groups this week?"
+- "Summarize the Tech News channel since yesterday as headlines."
+- "Search my chats for the address of Saturday's meetup."
+- "Organize my channels into folders." (needs the organizing tools)
+
+The `digest` skill tells Claude how to write a good digest. Use `/tg-digest:setup` to check the login or the allow list, and `/tg-digest:organize` for a cleanup plan.
+
+## Tools
+
+| Tool | What it does | Changes Telegram? |
+| --- | --- | --- |
+| `list_chats` | Chats with unread counts, mentions, folders, and whether Claude may read them. Names only, no message text | No |
+| `list_folders` | Your chat folders and what's in them | No |
+| `get_messages` | Messages from one allowed chat, by time range or unread only | No |
+| `get_unread` | Unread messages from all allowed chats, mentions first | No |
+| `search_messages` | Search allowed chats | No |
+| `allow_chats` / `disallow_chats` | Edit the allow list in your config file | No |
+| `mark_read` | Mark chats as read on all your devices | Yes (opt-in) |
+| `archive_chats` | Archive or unarchive chats | Yes (opt-in) |
+| `mute_chats` | Mute for a while, forever, or unmute | Yes (opt-in) |
+| `add_to_folder` / `remove_from_folder` | Edit chat folders, creating one if needed | Yes (opt-in) |
+
+To turn on the tools that change Telegram, run `tg-digest write-tools on`. Then reconnect tg-digest with `/mcp`, or restart Claude Code.
+
+## Command line
+
+The plugin runs the server for you. These commands are for setup. Run them with `npx -y github:Ikromjon1998/tg-digest <command>`, or with `node <path-to>/dist/tg-digest.js <command>`.
+
+| Command | |
+| --- | --- |
+| `login` / `logout` | Log in to Telegram / end the login and delete the session |
+| `status` | Who is logged in and how many chats Claude may read |
+| `chats [text] [--unread] [--readable]` | List chats with ids (✓ = readable) |
+| `folders` | List folders (✓ = allowed) |
+| `allow <chat>…` / `allow --folder <name>…` | Allow chats (id, @username, t.me link, or name) or folders |
+| `disallow …` | Remove from the allow list |
+| `allow-all on\|off` | Let Claude read every chat (off by default) |
+| `write-tools on\|off` | Turn the organizing tools on or off (off by default) |
+| `config` | Show the settings file |
+
+Settings live in `config.json` next to the session:
+
+```json
+{
+  "api_id": 1234567,
+  "api_hash": "…",
+  "allow": { "folders": ["Digest"], "chats": ["-1001234567890", "@somechannel"] },
+  "allow_all": false,
+  "write_tools": false,
+  "max_output_chars": 50000
+}
+```
+
+`TG_DIGEST_HOME` changes the folder. `TG_API_ID` and `TG_API_HASH` override the key from the file.
+
+## Claude Desktop and other MCP apps
+
+Without the plugin, download this repository (or just `dist/tg-digest.js`) and run `login` as above. Then add the server to `claude_desktop_config.json` (Claude Desktop → Settings → Developer → Edit Config):
+
+```json
+{
+  "mcpServers": {
+    "tg-digest": {
+      "command": "node",
+      "args": ["/full/path/to/tg-digest/dist/tg-digest.js", "serve"]
+    }
+  }
+}
+```
+
+Any MCP client that can start a stdio server works the same way.
+
+## Telegram's API terms
+
+- **Unofficial app, your own key.** Telegram requires every app to use its own `api_id`, so each user creates one (section 2.1 of the [API terms](https://core.telegram.org/api/terms)).
+- **Sponsored messages.** Apps that show channel content must support Telegram's official sponsored messages (section 3.3). When tg-digest reads a channel it includes them, clearly marked, and reports that they were shown.
+- **AI.** Section 1.5 prohibits using data from Telegram to train, fine-tune, or otherwise develop or deploy AI or machine-learning models. tg-digest trains nothing and stores no messages. It fetches them when you ask, for your own reading. The clause is broad, so read it and decide for yourself. To keep your Telegram content out of model training, turn off model training on your chats in Claude's privacy settings.
+- **No spam or bulk automation.** Telegram can limit accounts that misuse the API. tg-digest only reads, plus the organizing actions you approve.
+
+## Troubleshooting
+
+- **"not logged in" / "no longer valid":** run `login` again. A login also ends when you remove *tg-digest (Claude)* under Telegram → Settings → Devices.
+- **"isn't allowed to read":** add the chat to your Digest folder, or allow it (`allow`, or ask Claude).
+- **"asked to slow down":** Telegram rate-limits requests. Wait and try again, and ask for shorter time ranges.
+- **A folder doesn't seem to apply:** folders work by name, so check `tg-digest folders`. The "exclude read chats" folder option is ignored on purpose, so access doesn't change every time you read a chat.
+- **Organizing tools don't appear:** run `write-tools on`, then reconnect with `/mcp`.
+
+## Development
+
+```
+npm install
+npm test          # builds dist/ and runs the tests (no Telegram account needed)
+npm run check     # type-check, tests, and `claude plugin validate .`
+```
+
+- `src/`: the CLI (`cli.ts`), the MCP tools (`tools.ts`), Telegram access (`telegram.ts`, built on [teleproto](https://github.com/sanyok12345/teleproto)), and pure logic for access, formatting and time (`access.ts`, `format.ts`, `time.ts`).
+- `dist/tg-digest.js` is a single bundled file, committed so the plugin runs without `npm install`. Rebuild it before committing.
+- Tests run every tool against a fake Telegram account and start the built server over stdio.
+
+## License
+
+MIT. The bundled third-party packages and their licenses are listed in [`dist/THIRD_PARTY_LICENSES.txt`](dist/THIRD_PARTY_LICENSES.txt).

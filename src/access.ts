@@ -1,0 +1,149 @@
+/**
+ * Pure logic for chats, folders and the allowlist. No Telegram calls here, so it is easy to test.
+ */
+
+export type ChatKind = "self" | "user" | "bot" | "group" | "supergroup" | "channel";
+
+export interface ChatInfo {
+  /** Marked id as Telegram clients use it: users positive, basic groups negative, channels/supergroups -100… */
+  id: string;
+  title: string;
+  /** Lower-case, without @. */
+  usernames: string[];
+  kind: ChatKind;
+  isContact: boolean;
+  archived: boolean;
+  muted: boolean;
+  pinned: boolean;
+  forum: boolean;
+  unreadCount: number;
+  unreadMentions: number;
+  /** Chat manually marked as unread. */
+  unreadMark: boolean;
+  readInboxMaxId: number;
+  lastMessageDate?: number;
+}
+
+export interface FolderInfo {
+  id: number;
+  title: string;
+  /** Shared folder ("chat list") joined through an invite link. */
+  shared: boolean;
+  includeIds: Set<string>;
+  excludeIds: Set<string>;
+  contacts: boolean;
+  nonContacts: boolean;
+  groups: boolean;
+  broadcasts: boolean;
+  bots: boolean;
+  excludeMuted: boolean;
+  excludeArchived: boolean;
+}
+
+export interface AllowPolicy {
+  allow: { folders: string[]; chats: string[] };
+  allow_all: boolean;
+}
+
+const norm = (s: string) => s.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * Whether a chat belongs to a folder. Follows Telegram's rules, except that the
+ * "exclude read chats" option is ignored: access should not flip every time you read a chat.
+ */
+export function folderContains(folder: FolderInfo, chat: ChatInfo): boolean {
+  if (folder.excludeIds.has(chat.id)) return false;
+  if (folder.includeIds.has(chat.id)) return true;
+  if (folder.shared) return false;
+  const byType =
+    (folder.contacts && chat.kind === "user" && chat.isContact) ||
+    (folder.nonContacts && chat.kind === "user" && !chat.isContact) ||
+    (folder.groups && (chat.kind === "group" || chat.kind === "supergroup")) ||
+    (folder.broadcasts && chat.kind === "channel") ||
+    (folder.bots && chat.kind === "bot");
+  if (!byType) return false;
+  if (folder.excludeArchived && chat.archived) return false;
+  if (folder.excludeMuted && chat.muted) return false;
+  return true;
+}
+
+export function foldersOf(chat: ChatInfo, folders: FolderInfo[]): string[] {
+  return folders.filter((f) => folderContains(f, chat)).map((f) => f.title);
+}
+
+/** Pulls a username out of "@name", "name" or a t.me / telegram.me link. */
+export function usernameFromRef(ref: string): string | undefined {
+  const r = ref.trim();
+  const link = r.match(/^(?:https?:\/\/)?(?:t|telegram)\.me\/(?!c\/|\+|joinchat\/)([A-Za-z0-9_]{4,32})(?:[/?#].*)?$/i);
+  if (link) return link[1]!.toLowerCase();
+  const at = r.match(/^@([A-Za-z0-9_]{4,32})$/);
+  if (at) return at[1]!.toLowerCase();
+  return undefined;
+}
+
+/** Turns "-1001234", "1234" (from a t.me/c/1234/… link) or a t.me/c link into the ids it may mean. */
+export function idsFromRef(ref: string): string[] {
+  const r = ref.trim();
+  const cLink = r.match(/^(?:https?:\/\/)?(?:t|telegram)\.me\/c\/(\d+)(?:[/?#].*)?$/i);
+  if (cLink) return [`-100${cLink[1]}`];
+  if (/^-?\d+$/.test(r)) {
+    const ids = [r];
+    if (/^\d+$/.test(r)) ids.push(`-100${r}`, `-${r}`);
+    return ids;
+  }
+  return [];
+}
+
+/** Exact match on id, username or title. */
+export function chatMatchesRef(chat: ChatInfo, ref: string): boolean {
+  const ids = idsFromRef(ref);
+  if (ids.length) return ids.includes(chat.id);
+  const username = usernameFromRef(ref);
+  if (username) return chat.usernames.includes(username);
+  const plain = norm(ref);
+  if (!plain) return false;
+  return norm(chat.title) === plain || chat.usernames.includes(plain);
+}
+
+export type AccessDecision = { allowed: true; via: string } | { allowed: false };
+
+export function checkAccess(chat: ChatInfo, policy: AllowPolicy, folders: FolderInfo[]): AccessDecision {
+  if (policy.allow_all) return { allowed: true, via: "allow_all" };
+  for (const ref of policy.allow.chats) {
+    if (chatMatchesRef(chat, ref)) return { allowed: true, via: `chat "${ref}"` };
+  }
+  for (const name of policy.allow.folders) {
+    const wanted = norm(name);
+    for (const folder of folders) {
+      if (norm(folder.title) === wanted && folderContains(folder, chat)) return { allowed: true, via: `folder "${folder.title}"` };
+    }
+  }
+  return { allowed: false };
+}
+
+export type Resolution = { chat: ChatInfo } | { error: string; candidates: ChatInfo[] };
+
+/**
+ * Finds the chat the user meant: exact id/username/title first, then a unique partial title match.
+ */
+export function resolveChat(chats: ChatInfo[], ref: string): Resolution {
+  const r = ref.trim();
+  if (!r) return { error: "No chat given.", candidates: [] };
+  const exact = chats.filter((c) => chatMatchesRef(c, r));
+  if (exact.length === 1) return { chat: exact[0]! };
+  if (exact.length > 1) {
+    return { error: `"${r}" matches ${exact.length} chats. Use the id instead.`, candidates: exact.slice(0, 10) };
+  }
+  const needle = norm(r.replace(/^@/, ""));
+  const partial = chats.filter((c) => norm(c.title).includes(needle) || c.usernames.some((u) => u.includes(needle)));
+  if (partial.length === 1) return { chat: partial[0]! };
+  if (partial.length > 1) {
+    return { error: `"${r}" matches ${partial.length} chats. Use the exact title or the id.`, candidates: partial.slice(0, 10) };
+  }
+  return { error: `No chat matches "${r}". Call list_chats to see names and ids.`, candidates: [] };
+}
+
+export function describeChat(c: ChatInfo): string {
+  const handle = c.usernames[0] ? ` @${c.usernames[0]}` : "";
+  return `${c.title}${handle} [${c.kind}, id ${c.id}]`;
+}

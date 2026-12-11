@@ -1,0 +1,15 @@
+{
+  "name": "ikromjon1998",
+  "description": "Claude Code plugins by Ikromjon Ochilov",
+  "owner": {
+    "name": "Ikromjon Ochilov",
+    "url": "https://github.com/Ikromjon1998"
+  },
+  "plugins": [
+    {
+      "name": "tg-digest",
+      "source": "./",
+      "description": "Unofficial Telegram reader: summaries of the chats you allow, unread catch-ups, optional folder organizing. Runs locally with your own Telegram api_id."
+    }
+  ]
+}

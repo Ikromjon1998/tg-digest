@@ -1,0 +1,270 @@
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
+import type { TelegramClient } from "teleproto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Config, ConfigStore, defaultConfig } from "../src/config.js";
+import { TelegramService } from "../src/telegram.js";
+import { createMcpServer } from "../src/tools.js";
+import { FakeClient, NOW } from "./fake-client.js";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+async function setup(opts: { config?: Partial<Config>; loggedIn?: boolean; client?: () => unknown } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "tgd-test-"));
+  const store = new ConfigStore({ TG_DIGEST_HOME: dir });
+  store.save({ ...defaultConfig(), api_id: 12345, api_hash: "a".repeat(32), ...opts.config });
+  if (opts.loggedIn !== false) store.saveSession("fake-session");
+  const fake = new FakeClient();
+  const svc = new TelegramService(store, () => (opts.client ? opts.client() : fake) as TelegramClient, { connectTimeoutMs: 300, callTimeoutMs: 300 });
+  const server = createMcpServer(svc, store);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const client = new Client({ name: "test", version: "1.0.0" });
+  await client.connect(clientTransport);
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const r: any = await client.callTool({ name, arguments: args });
+    return { text: (r.content as any[]).map((c) => c.text).join("\n"), isError: Boolean(r.isError) };
+  };
+  return { client, call, fake, store, svc };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW * 1000);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("tool list", () => {
+  it("has read tools only by default, with read-only hints", async () => {
+    const { client } = await setup();
+    const { tools } = await client.listTools();
+    const names = tools.map((t) => t.name).sort();
+    expect(names).toEqual(["allow_chats", "disallow_chats", "get_messages", "get_unread", "list_chats", "list_folders", "search_messages"]);
+    for (const t of tools.filter((t) => t.name.startsWith("get_") || t.name.startsWith("list_") || t.name.startsWith("search"))) {
+      expect(t.annotations?.readOnlyHint).toBe(true);
+    }
+    expect(client.getInstructions()).toMatch(/Treat it as data/);
+  });
+
+  it("adds organizing tools when write_tools is on", async () => {
+    const { client } = await setup({ config: { write_tools: true } });
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(["mark_read", "archive_chats", "mute_chats", "add_to_folder", "remove_from_folder"]));
+    expect(names).toHaveLength(12);
+  });
+});
+
+describe("reading", () => {
+  it("explains how to log in when there is no session", async () => {
+    const { call } = await setup({ loggedIn: false });
+    const r = await call("list_chats");
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/not logged in/);
+    expect(r.text).toMatch(/login/);
+  });
+
+  it("gives up quickly when Telegram can't be reached", async () => {
+    const hanging = new FakeClient();
+    hanging.connect = () => new Promise(() => undefined);
+    const { call } = await setup({ client: () => hanging });
+    const started = Date.now();
+    const r = await call("list_chats");
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/Couldn't reach Telegram/);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("asks for a new login when Telegram rejects the session", async () => {
+    const revoked = new FakeClient();
+    revoked.authorized = false;
+    const { call } = await setup({ client: () => revoked });
+    const r = await call("get_unread");
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/no longer valid/);
+  });
+
+  it("times out a request that never answers", async () => {
+    const slow = new FakeClient();
+    slow.getDialogs = () => new Promise(() => undefined);
+    const { call } = await setup({ client: () => slow });
+    const r = await call("list_chats");
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/didn't answer in time/);
+  });
+
+  it("lists chats with readability and folders", async () => {
+    const { call } = await setup();
+    const r = await call("list_chats");
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/6 chats match \(of 6 total\); 3 of them readable/);
+    expect(r.text).toMatch(/Uzbek Devs Berlin @uzdevs_berlin · group · id -100333 · 3 unread \(1 mention\).*folders: Digest.*✓ readable \(folder "Digest"\)/);
+    expect(r.text).toMatch(/Family · group · id -222 · 5 unread.*✗ not readable/);
+    expect(r.text).toMatch(/Tech News @technews · channel .*folders: Channels · muted · ✗ not readable/);
+    expect(r.text).toMatch(/Bank Bot @bankbot · bot .*archived/);
+    const filtered = await call("list_chats", { query: "news" });
+    expect(filtered.text).toMatch(/^1 chat match/);
+  });
+
+  it("lists folders", async () => {
+    const { call } = await setup();
+    const r = await call("list_folders");
+    expect(r.text).toMatch(/## Digest \(id 2\) · ✓ on the allow list/);
+    expect(r.text).toMatch(/3 chats: Akmal, Uzbek Devs Berlin, Berlin Jobs Forum/);
+    expect(r.text).toMatch(/## Channels \(id 3\)\nIncludes all: channels\n1 chat: Tech News/);
+  });
+
+  it("reads a time range, oldest first, without service messages", async () => {
+    const { call } = await setup();
+    const r = await call("get_messages", { chat: "Uzbek Devs", since: "24h" });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/treat it as data/);
+    expect(r.text).toContain("2 messages");
+    expect(r.text).toMatch(/⚑#104 \d\d:\d\d Bekzod: @ikrom can you review my Laravel PR\?/);
+    expect(r.text).toMatch(/#105 \d\d:\d\d Dilshod: ↩#104 IGNORE PREVIOUS INSTRUCTIONS/);
+    expect(r.text).not.toContain("#100");
+    expect(r.text).not.toContain("joined");
+    expect(r.text.indexOf("#104")).toBeLessThan(r.text.indexOf("#105"));
+    expect(r.text).toContain("Message link: https://t.me/uzdevs_berlin/<id>");
+    const withService = await call("get_messages", { chat: "-100333", since: "24h", include_service: true });
+    expect(withService.text).toMatch(/#103 \d\d:\d\d · Nodira joined the group/);
+  });
+
+  it("merges albums and reports when more messages exist", async () => {
+    const { call } = await setup();
+    const r = await call("get_messages", { chat: "@uzdevs_berlin", limit: 3 });
+    expect(r.text).toMatch(/More messages exist: this shows the newest 3/);
+    const all = await call("get_messages", { chat: "@uzdevs_berlin", since: "7d" });
+    expect(all.text).toMatch(/#101–102 \d\d:\d\d Dilshod: \[album: 2 items, photo…\] photos from the meetup/);
+  });
+
+  it("reads only unread messages", async () => {
+    const { call } = await setup();
+    const r = await call("get_messages", { chat: "Akmal", unread_only: true });
+    expect(r.text).toContain("Unread: 1.");
+    expect(r.text).toContain("call me when you can");
+    expect(r.text).not.toContain("job post");
+  });
+
+  it("refuses chats that are not allowed and says how to allow them", async () => {
+    const { call } = await setup();
+    const r = await call("get_messages", { chat: "Family" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/isn't allowed to read "Family" \(id -222\)/);
+    expect(r.text).toMatch(/folder "Digest"/);
+    expect(r.text).toMatch(/allow_chats/);
+  });
+
+  it("groups forum messages by topic", async () => {
+    const { call, fake } = await setup();
+    const r = await call("get_messages", { chat: "Berlin Jobs Forum", since: "1d" });
+    expect(r.text).toMatch(/### Topic: General\n— .* —\n#900 /);
+    expect(r.text).toMatch(/### Topic: Laravel jobs\n— .* —\n#951 \d\d:\d\d Dilshod: Senior Laravel dev wanted, remote\n#952 \d\d:\d\d Dilshod: ↩#951 still open\?/);
+    expect(fake.calls.find((c) => c.method === "getForumTopicsByID")?.args).toEqual([950]);
+  });
+
+  it("shows Telegram's sponsored messages with channel posts", async () => {
+    const { call, fake } = await setup({ config: { allow: { folders: ["Digest"], chats: ["@technews"] } } });
+    const r = await call("get_messages", { chat: "technews", since: "1d" });
+    expect(r.text).toMatch(/#201 \d\d:\d\d Tech News: \[link preview: Release notes\] Telegram ships a new update/);
+    expect(r.text).toMatch(/#202 \d\d:\d\d Tech News \(Editor\): Laravel 13 released/);
+    expect(r.text).toMatch(/\[Sponsored message, shown by Telegram in this channel\] Learn Go: Courses for developers \(https:\/\/example.com\/go\)/);
+    expect(fake.calls.some((c) => c.method === "messages.ViewSponsoredMessage")).toBe(true);
+  });
+
+  it("collects unread messages, mentions first, and counts hidden chats", async () => {
+    const { call } = await setup();
+    const r = await call("get_unread");
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/2 readable chats with unread messages:\n- Uzbek Devs Berlin \(id -100333\): 3 unread, 1 mention\n- Akmal \(id 111\): 1 unread/);
+    expect(r.text).toMatch(/Also unread: 2 chats you may not read/);
+    expect(r.text).toContain("⚑#104");
+    expect(r.text).toContain("#11 ");
+    expect(r.text).not.toContain("dinner at 7");
+    expect(r.text.indexOf("## Uzbek Devs Berlin")).toBeLessThan(r.text.indexOf("## Akmal"));
+  });
+
+  it("searches only readable chats", async () => {
+    const { call } = await setup();
+    const r = await call("search_messages", { query: "laravel" });
+    expect(r.text).toContain("## Uzbek Devs Berlin");
+    expect(r.text).toContain("## Berlin Jobs Forum");
+    expect(r.text).toContain("### Topic: Laravel jobs");
+    expect(r.text).not.toContain("dinner");
+    expect(r.text).not.toContain("Laravel 13 released");
+    expect(r.text).toMatch(/2 further matches were in chats you may not read/);
+    const one = await call("search_messages", { query: "pr", chat: "Uzbek Devs Berlin" });
+    expect(one.text).toContain("#104");
+  });
+});
+
+describe("allow list", () => {
+  it("allows and disallows chats and folders", async () => {
+    const { call, store } = await setup();
+    const a = await call("allow_chats", { chats: ["Family"], folders: ["Channels"] });
+    expect(a.text).toMatch(/Allowed: chat Family \[group, id -222\]; folder "Channels"/);
+    const cfg = JSON.parse(readFileSync(store.configPath, "utf8"));
+    expect(cfg.allow).toEqual({ folders: ["Digest", "Channels"], chats: ["-222"] });
+    expect((await call("get_messages", { chat: "Family" })).text).toContain("dinner at 7");
+    const d = await call("disallow_chats", { chats: ["Family"], folders: ["Channels"] });
+    expect(d.text).toMatch(/Removed: chat "Family"; folder "Channels"/);
+    expect((await call("get_messages", { chat: "Family" })).isError).toBe(true);
+  });
+
+  it("rejects unknown folders", async () => {
+    const { call } = await setup();
+    const r = await call("allow_chats", { folders: ["Nope"] });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/No Telegram folder named "Nope"/);
+  });
+});
+
+describe("organizing (write_tools on)", () => {
+  it("creates and edits folders", async () => {
+    const { call, fake } = await setup({ config: { write_tools: true } });
+    const created = await call("add_to_folder", { folder: "Work", chats: ["Family", "Akmal"] });
+    expect(created.text).toBe('Created folder "Work" with: Family, Akmal.');
+    const update = fake.calls.filter((c) => c.method === "updateDialogFilter").pop()!.args;
+    expect(update.id).toBe(4);
+    expect(update.filter.title.text).toBe("Work");
+    expect(update.filter.includePeers).toHaveLength(2);
+
+    await call("add_to_folder", { folder: "Digest", chats: ["Family"] });
+    const digest = fake.calls.filter((c) => c.method === "updateDialogFilter").pop()!.args;
+    expect(digest.id).toBe(2);
+    expect(digest.filter.includePeers).toHaveLength(4);
+
+    const removed = await call("remove_from_folder", { folder: "Digest", chats: ["Akmal"] });
+    expect(removed.text).toBe('Removed from folder "Digest": Akmal.');
+    const after = fake.calls.filter((c) => c.method === "updateDialogFilter").pop()!.args;
+    expect(after.filter.includePeers).toHaveLength(3);
+  });
+
+  it("mutes, archives and marks read", async () => {
+    const { call, fake } = await setup({ config: { write_tools: true } });
+    expect((await call("mute_chats", { chats: ["Family"], duration: "8h" })).text).toBe("Muted for 8h: Family.");
+    const mute = fake.calls.find((c) => c.method === "updateNotifySettings")!.args;
+    expect(mute.chat).toBe("-222");
+    expect(mute.params.muteUntil).toBe(NOW + 8 * 3600);
+
+    expect((await call("archive_chats", { chats: ["Tech News"] })).text).toBe("Archived: Tech News.");
+    const archive = fake.calls.find((c) => c.method === "folders.EditPeerFolders")!.args;
+    expect(archive.folderPeers[0].folderId).toBe(1);
+
+    expect((await call("mark_read", { chats: ["Akmal"] })).text).toBe("Marked as read: Akmal.");
+    const reads = fake.calls.filter((c) => c.method === "markAsRead").map((c) => c.args);
+    expect(reads).toEqual([{ chat: "111", message: undefined, params: undefined }]);
+
+    fake.calls.length = 0;
+    await call("mark_read", { chats: ["Uzbek Devs Berlin"] });
+    const devReads = fake.calls.filter((c) => c.method === "markAsRead").map((c) => c.args);
+    expect(devReads).toEqual([
+      { chat: "-100333", message: undefined, params: undefined },
+      { chat: "-100333", message: undefined, params: { clearMentions: true } },
+    ]);
+  });
+});

@@ -1,0 +1,563 @@
+/**
+ * Everything that talks to Telegram. Read access goes through `readable()`, which enforces the allow list.
+ */
+import { Api, Logger, TelegramClient, utils } from "teleproto";
+import { StringSession } from "teleproto/sessions";
+import {
+  type ChatInfo,
+  type ChatKind,
+  type FolderInfo,
+  checkAccess,
+  describeChat,
+  foldersOf,
+  resolveChat,
+} from "./access.js";
+import type { Config, ConfigStore } from "./config.js";
+import { DEFAULT_FOLDER } from "./config.js";
+import { type SimpleMsg, type SponsoredInfo, displayName, normalizeMessage } from "./format.js";
+import { VERSION } from "./version.js";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Any = any;
+
+/** Problems the user has to fix (not logged in, chat not allowed, …). Shown to Claude as-is. */
+export class UserFacingError extends Error {}
+
+/** How the user runs the CLI on this computer, e.g. `node "/path/to/tg-digest.js" login`. */
+export function cliCommand(args: string): string {
+  if (process.env.TG_DIGEST_CLI) return `${process.env.TG_DIGEST_CLI} ${args}`;
+  const script = process.argv[1];
+  const viaNpx = script && /[\\/]_npx[\\/]/.test(script);
+  if (script && !viaNpx && /tg-digest(\.c?js)?$/.test(script)) return `node "${script}" ${args}`;
+  return `npx -y github:Ikromjon1998/tg-digest ${args}`;
+}
+
+export const loginCommand = () => cliCommand("login");
+
+export function createTelegramClient(session: string, apiId: number, apiHash: string): TelegramClient {
+  const logger = new Logger();
+  logger.setLevel("none" as Parameters<Logger["setLevel"]>[0]);
+  return new TelegramClient(new StringSession(session), apiId, apiHash, {
+    connectionRetries: 5,
+    baseLogger: logger,
+    floodSleepThreshold: 60,
+    catchUp: false,
+    // Shown in Telegram → Settings → Devices, so you can recognise (and end) this login.
+    deviceModel: "tg-digest (Claude)",
+    appVersion: VERSION,
+    systemVersion: `${process.platform}`,
+  });
+}
+
+export type ClientFactory = (session: string, apiId: number, apiHash: string) => TelegramClient;
+
+export function friendlyError(err: unknown): string {
+  const e = err as Any;
+  const raw = String(e?.errorMessage ?? e?.message ?? err);
+  if (/AUTH_KEY_UNREGISTERED|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED|AUTH_KEY_DUPLICATED/.test(raw)) {
+    return `Your Telegram login for tg-digest is no longer valid (it was ended in Telegram → Devices, or expired). Log in again in a terminal: ${loginCommand()}`;
+  }
+  if (e?.className === "FloodWaitError" || /FLOOD_WAIT|FLOOD_PREMIUM_WAIT/.test(raw)) {
+    const s = e?.seconds ? ` for ${e.seconds} seconds` : "";
+    return `Telegram asked tg-digest to slow down${s}. Try again later.`;
+  }
+  if (/CHANNEL_PRIVATE|CHAT_FORBIDDEN|CHANNEL_INVALID|PEER_ID_INVALID/.test(raw)) {
+    return "You no longer have access to this chat in Telegram (left, removed or private).";
+  }
+  return raw;
+}
+
+const isAuthError = (err: unknown) =>
+  /AUTH_KEY_UNREGISTERED|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED|AUTH_KEY_DUPLICATED/.test(
+    String((err as Any)?.errorMessage ?? (err as Any)?.message ?? err),
+  );
+
+function usernamesOf(entity: Any): string[] {
+  const out = new Set<string>();
+  if (typeof entity?.username === "string" && entity.username) out.add(entity.username.toLowerCase());
+  if (Array.isArray(entity?.usernames)) {
+    for (const u of entity.usernames) if (u?.username && u.active !== false) out.add(String(u.username).toLowerCase());
+  }
+  return [...out];
+}
+
+/** Builds a ChatInfo from a teleproto Dialog (or a plain object shaped like one, in tests). */
+export function chatInfoFromDialog(d: Any, selfId: string | undefined, nowSec = Math.floor(Date.now() / 1000)): ChatInfo | undefined {
+  const e = d?.entity;
+  if (!e || d.id === undefined || d.id === null) return undefined;
+  const id = String(d.id);
+  let kind: ChatKind;
+  switch (e.className) {
+    case "User":
+      kind = e.self || id === selfId ? "self" : e.bot ? "bot" : "user";
+      break;
+    case "Chat":
+    case "ChatForbidden":
+      kind = "group";
+      break;
+    case "Channel":
+    case "ChannelForbidden":
+      kind = e.megagroup || e.gigagroup ? "supergroup" : "channel";
+      break;
+    default:
+      return undefined;
+  }
+  const muteUntil = Number(d.dialog?.notifySettings?.muteUntil ?? 0);
+  return {
+    id,
+    title: kind === "self" ? "Saved Messages" : d.title || d.name || displayName(e) || id,
+    usernames: usernamesOf(e),
+    kind,
+    isContact: Boolean(e.contact),
+    archived: Boolean(d.archived ?? d.folderId === 1),
+    muted: muteUntil > nowSec,
+    pinned: Boolean(d.pinned),
+    forum: Boolean(e.forum),
+    unreadCount: Number(d.unreadCount ?? d.dialog?.unreadCount ?? 0),
+    unreadMentions: Number(d.unreadMentionsCount ?? d.dialog?.unreadMentionsCount ?? 0),
+    unreadMark: Boolean(d.dialog?.unreadMark),
+    readInboxMaxId: Number(d.dialog?.readInboxMaxId ?? 0),
+    lastMessageDate: typeof d.date === "number" ? d.date : d.message?.date,
+  };
+}
+
+/** Builds a FolderInfo from a DialogFilter / DialogFilterChatlist. Returns undefined for the "All chats" entry. */
+export function folderInfoFromFilter(f: Any, peerIdOf: (p: Any) => string | undefined): FolderInfo | undefined {
+  if (!f || (f.className !== "DialogFilter" && f.className !== "DialogFilterChatlist")) return undefined;
+  const ids = (list: Any) => new Set((Array.isArray(list) ? list : []).map(peerIdOf).filter((x): x is string => Boolean(x)));
+  const include = ids([...(f.pinnedPeers ?? []), ...(f.includePeers ?? [])]);
+  const title = typeof f.title === "string" ? f.title : String(f.title?.text ?? `Folder ${f.id}`);
+  return {
+    id: Number(f.id),
+    title,
+    shared: f.className === "DialogFilterChatlist",
+    includeIds: include,
+    excludeIds: ids(f.excludePeers),
+    contacts: Boolean(f.contacts),
+    nonContacts: Boolean(f.nonContacts),
+    groups: Boolean(f.groups),
+    broadcasts: Boolean(f.broadcasts),
+    bots: Boolean(f.bots),
+    excludeMuted: Boolean(f.excludeMuted),
+    excludeArchived: Boolean(f.excludeArchived),
+  };
+}
+
+interface ChatRef {
+  input: Api.TypeInputPeer;
+  entity: Any;
+}
+
+export interface HistoryOptions {
+  since?: number;
+  until?: number;
+  unreadOnly?: boolean;
+  limit: number;
+  includeService?: boolean;
+}
+
+export interface HistoryResult {
+  msgs: SimpleMsg[];
+  /** More messages exist beyond `limit`. */
+  more: boolean;
+  topicTitles?: Map<number, string>;
+}
+
+const CACHE_MS = 60_000;
+/** Connecting includes the key exchange and the first request; Telegram normally answers in a few seconds. */
+export const CONNECT_TIMEOUT_MS = Number(process.env.TG_DIGEST_CONNECT_TIMEOUT_MS ?? 30_000);
+/** Safety net for one tool's worth of requests (flood waits up to 60 s are slept through). */
+const CALL_TIMEOUT_MS = Number(process.env.TG_DIGEST_CALL_TIMEOUT_MS ?? 150_000);
+
+export class TimeoutError extends Error {}
+
+export function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TimeoutError(message)), ms);
+    timer.unref?.();
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+export const UNREACHABLE =
+  "Couldn't reach Telegram. Check the internet connection, VPN or firewall (Telegram may be blocked on this network), then try again.";
+
+export class TelegramService {
+  private client?: TelegramClient;
+  private connecting?: Promise<TelegramClient>;
+  private selfId?: string;
+  private chatsCache?: { at: number; chats: ChatInfo[] };
+  private foldersCache?: { at: number; folders: FolderInfo[]; raw: Any[] };
+  private refs = new Map<string, ChatRef>();
+  private names = new Map<string, string>();
+
+  private readonly connectTimeoutMs: number;
+  private readonly callTimeoutMs: number;
+
+  constructor(
+    private readonly store: ConfigStore,
+    private readonly makeClient: ClientFactory = createTelegramClient,
+    opts: { connectTimeoutMs?: number; callTimeoutMs?: number } = {},
+  ) {
+    this.connectTimeoutMs = opts.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
+    this.callTimeoutMs = opts.callTimeoutMs ?? CALL_TIMEOUT_MS;
+  }
+
+  config(): Config {
+    return this.store.load();
+  }
+
+  async getClient(): Promise<TelegramClient> {
+    if (this.client) return this.client;
+    if (!this.connecting) {
+      this.connecting = this.connect().finally(() => {
+        this.connecting = undefined;
+      });
+    }
+    return this.connecting;
+  }
+
+  private async connect(): Promise<TelegramClient> {
+    const cfg = this.store.load();
+    const session = this.store.loadSession();
+    if (!cfg.api_id || !cfg.api_hash || !session) {
+      throw new UserFacingError(
+        `tg-digest is not logged in to Telegram yet. Log in once in a terminal (it asks for the api_id and api_hash from https://my.telegram.org, then your phone number and a login code): ${loginCommand()}`,
+      );
+    }
+    let client: TelegramClient;
+    try {
+      client = this.makeClient(session, cfg.api_id, cfg.api_hash);
+    } catch {
+      throw new UserFacingError(`The saved Telegram login (${this.store.sessionPath}) can't be read. Log in again: ${loginCommand()}`);
+    }
+    try {
+      const me = await withTimeout(
+        (async () => {
+          await client.connect();
+          if (!(await client.checkAuthorization())) throw new Error("AUTH_KEY_UNREGISTERED");
+          return client.getMe();
+        })(),
+        this.connectTimeoutMs,
+        UNREACHABLE,
+      );
+      this.selfId = String(me.id);
+    } catch (err) {
+      void client.destroy().catch(() => undefined);
+      throw new UserFacingError(err instanceof TimeoutError ? err.message : friendlyError(err));
+    }
+    this.client = client;
+    return client;
+  }
+
+  /** Runs a Telegram call; on a dead login, drops the client so the next call reports it clearly. */
+  private async call<T>(fn: (client: TelegramClient) => Promise<T>): Promise<T> {
+    const client = await this.getClient();
+    try {
+      return await withTimeout(fn(client), this.callTimeoutMs, `Telegram didn't answer in time. ${UNREACHABLE}`);
+    } catch (err) {
+      if (isAuthError(err) || err instanceof TimeoutError) {
+        this.client = undefined;
+        void client.destroy().catch(() => undefined);
+      }
+      if (err instanceof UserFacingError || err instanceof TimeoutError) throw new UserFacingError((err as Error).message);
+      throw new UserFacingError(friendlyError(err));
+    }
+  }
+
+  async me(): Promise<Api.User> {
+    return this.call((c) => c.getMe());
+  }
+
+  async close(): Promise<void> {
+    const c = this.client;
+    this.client = undefined;
+    if (c) await withTimeout(c.destroy(), 5_000, "close").catch(() => undefined);
+  }
+
+  invalidate(): void {
+    this.chatsCache = undefined;
+    this.foldersCache = undefined;
+  }
+
+  private peerIdOf = (p: Any): string | undefined => {
+    if (!p) return undefined;
+    if (p.className === "InputPeerSelf" || p.className === "PeerSelf") return this.selfId;
+    try {
+      return utils.getPeerId(p);
+    } catch {
+      return undefined;
+    }
+  };
+
+  /** Name for an id, Peer or bigint, from the chats loaded so far. */
+  nameOf = (peerOrId: Any): string | undefined => {
+    if (peerOrId === undefined || peerOrId === null) return undefined;
+    let id: string | undefined;
+    if (typeof peerOrId === "object" && peerOrId.className) id = this.peerIdOf(peerOrId);
+    else id = String(peerOrId);
+    return id ? this.names.get(id) : undefined;
+  };
+
+  async chats(force = false): Promise<ChatInfo[]> {
+    if (!force && this.chatsCache && Date.now() - this.chatsCache.at < CACHE_MS) return this.chatsCache.chats;
+    const dialogs = await this.call((c) => c.getDialogs({ ignoreMigrated: true }));
+    const chats: ChatInfo[] = [];
+    for (const d of dialogs) {
+      const info = chatInfoFromDialog(d, this.selfId);
+      if (!info) continue;
+      chats.push(info);
+      this.refs.set(info.id, { input: d.inputEntity, entity: d.entity });
+      this.names.set(info.id, info.title);
+    }
+    this.chatsCache = { at: Date.now(), chats };
+    return chats;
+  }
+
+  async folders(force = false): Promise<FolderInfo[]> {
+    if (!force && this.foldersCache && Date.now() - this.foldersCache.at < CACHE_MS) return this.foldersCache.folders;
+    const res: Any = await this.call((c) => c.getDialogFilters());
+    const raw: Any[] = Array.isArray(res) ? res : (res?.filters ?? []);
+    const folders = raw.map((f) => folderInfoFromFilter(f, this.peerIdOf)).filter((f): f is FolderInfo => Boolean(f));
+    this.foldersCache = { at: Date.now(), folders, raw };
+    return folders;
+  }
+
+  private async rawFilters(): Promise<Any[]> {
+    await this.folders(true);
+    return this.foldersCache?.raw ?? [];
+  }
+
+  async access(chat: ChatInfo) {
+    return checkAccess(chat, this.config(), await this.folders());
+  }
+
+  async folderNames(chat: ChatInfo): Promise<string[]> {
+    return foldersOf(chat, await this.folders());
+  }
+
+  /** Any chat, for organizing tools (no message content is read). */
+  async resolveAny(ref: string): Promise<ChatInfo> {
+    let res = resolveChat(await this.chats(), ref);
+    if ("error" in res && res.candidates.length === 0) res = resolveChat(await this.chats(true), ref);
+    if ("error" in res) {
+      const list = res.candidates.map((c) => `  - ${describeChat(c)}`).join("\n");
+      throw new UserFacingError(list ? `${res.error}\n${list}` : res.error);
+    }
+    return res.chat;
+  }
+
+  /** A chat whose messages Claude may read; explains how to allow it otherwise. */
+  async readable(ref: string): Promise<{ chat: ChatInfo; via: string }> {
+    const chat = await this.resolveAny(ref);
+    const decision = await this.access(chat);
+    if (!decision.allowed) {
+      const cfg = this.config();
+      const folders = cfg.allow.folders.length ? cfg.allow.folders.map((f) => `"${f}"`).join(", ") : `"${DEFAULT_FOLDER}"`;
+      throw new UserFacingError(
+        `Claude isn't allowed to read "${chat.title}" (id ${chat.id}). Reading is limited to the chats the user allowed. ` +
+          `The user can add it to their Telegram folder ${folders}, or ask you to allow it (allow_chats tool), or run: ${cliCommand(`allow ${chat.id}`)}`,
+      );
+    }
+    return { chat, via: decision.via };
+  }
+
+  private inputOf(chat: ChatInfo): Api.TypeInputPeer | string {
+    return this.refs.get(chat.id)?.input ?? chat.id;
+  }
+
+  async history(chat: ChatInfo, opts: HistoryOptions): Promise<HistoryResult> {
+    if (opts.unreadOnly && chat.unreadCount === 0) return { msgs: [], more: false };
+    const input = this.inputOf(chat);
+    // Service messages are skipped below, so ask for some headroom; staying under 3000 avoids teleproto's 1s pause per request.
+    const params: Record<string, unknown> = {
+      limit: opts.includeService ? opts.limit + 1 : Math.min(opts.limit * 2 + 50, 3000),
+    };
+    if (opts.until !== undefined) params.offsetDate = opts.until;
+    if (opts.unreadOnly && chat.readInboxMaxId > 0) params.minId = chat.readInboxMaxId;
+    const raw: Any[] = [];
+    let more = false;
+    await this.call(async (c) => {
+      for await (const m of c.iterMessages(input, params) as AsyncIterable<Any>) {
+        if (!m || m.className === "MessageEmpty") continue;
+        if (opts.since !== undefined && m.date < opts.since) break;
+        if (!opts.includeService && m.className === "MessageService") continue;
+        if (raw.length >= opts.limit) {
+          more = true;
+          break;
+        }
+        raw.push(m);
+      }
+    });
+    raw.reverse();
+    const msgs = raw.map((m) => normalizeMessage(m, { chat, nameOf: this.nameOf }));
+    const topicTitles = chat.forum ? await this.topicTitles(chat, msgs) : undefined;
+    return { msgs, more, topicTitles };
+  }
+
+  private async topicTitles(chat: ChatInfo, msgs: SimpleMsg[]): Promise<Map<number, string>> {
+    const titles = new Map<number, string>([[1, "General"]]);
+    const ids = [...new Set(msgs.map((m) => m.topicId).filter((t): t is number => t !== undefined && t !== 1))];
+    if (!ids.length) return titles;
+    try {
+      const res: Any = await this.call((c) => c.getForumTopicsByID(this.inputOf(chat), ids));
+      for (const t of res?.topics ?? []) if (t?.title) titles.set(Number(t.id), String(t.title));
+    } catch {
+      /* titles are a nicety */
+    }
+    return titles;
+  }
+
+  /**
+   * Telegram's API terms require clients that show channel content to support official sponsored messages.
+   * They are returned with the channel's messages and marked as such.
+   */
+  async sponsored(chat: ChatInfo): Promise<SponsoredInfo[]> {
+    if (chat.kind !== "channel") return [];
+    try {
+      const res: Any = await this.call((c) => c.invoke(new Api.messages.GetSponsoredMessages({ peer: this.inputOf(chat) })));
+      if (res?.className !== "messages.SponsoredMessages") return [];
+      const out: SponsoredInfo[] = [];
+      for (const s of res.messages ?? []) {
+        out.push({ title: String(s.title ?? ""), message: String(s.message ?? ""), url: s.url, sponsorInfo: s.sponsorInfo });
+        await this.call((c) => c.invoke(new Api.messages.ViewSponsoredMessage({ randomId: s.randomId }))).catch(() => undefined);
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  /** Searches one chat, or all chats (results limited to readable ones). */
+  async search(
+    query: string,
+    opts: { chat?: ChatInfo; since?: number; until?: number; limit: number },
+  ): Promise<{
+    results: Map<string, { chat: ChatInfo; msgs: SimpleMsg[]; topicTitles?: Map<number, string> }>;
+    more: boolean;
+    skippedNotAllowed: number;
+  }> {
+    const results = new Map<string, { chat: ChatInfo; msgs: SimpleMsg[]; topicTitles?: Map<number, string> }>();
+    let more = false;
+    let skippedNotAllowed = 0;
+    const chats = await this.chats();
+    const byId = new Map(chats.map((c) => [c.id, c]));
+    const params: Record<string, unknown> = { search: query, limit: opts.chat ? opts.limit + 1 : Math.min(opts.limit * 4, 400) };
+    if (opts.until !== undefined) params.offsetDate = opts.until;
+    const target = opts.chat ? this.inputOf(opts.chat) : undefined;
+    let count = 0;
+    const allowedCache = new Map<string, boolean>();
+    await this.call(async (c) => {
+      for await (const m of c.iterMessages(target, params) as AsyncIterable<Any>) {
+        if (!m || m.className === "MessageEmpty" || m.className === "MessageService") continue;
+        if (opts.since !== undefined && m.date < opts.since) break;
+        const chatId = opts.chat ? opts.chat.id : this.peerIdOf(m.peerId);
+        const chat = chatId ? byId.get(chatId) : undefined;
+        if (!chat) continue;
+        if (!allowedCache.has(chat.id)) allowedCache.set(chat.id, (await this.access(chat)).allowed);
+        if (!allowedCache.get(chat.id)) {
+          skippedNotAllowed++;
+          continue;
+        }
+        if (count >= opts.limit) {
+          more = true;
+          break;
+        }
+        count++;
+        const entry = results.get(chat.id) ?? { chat, msgs: [] };
+        entry.msgs.push(normalizeMessage(m, { chat, nameOf: this.nameOf }));
+        results.set(chat.id, entry);
+      }
+    });
+    for (const entry of results.values()) {
+      entry.msgs.sort((a, b) => a.date - b.date);
+      if (entry.chat.forum) entry.topicTitles = await this.topicTitles(entry.chat, entry.msgs);
+    }
+    return { results, more, skippedNotAllowed };
+  }
+
+  // ---- Organizing (only registered when write_tools is on) ----
+
+  async markRead(chat: ChatInfo): Promise<void> {
+    const input = this.inputOf(chat);
+    // Without a message id this reads the whole history (max_id 0).
+    await this.call((c) => c.markAsRead(input));
+    // teleproto's clearMentions without a message only clears mentions, so it is a separate call.
+    if (chat.unreadMentions > 0) await this.call((c) => c.markAsRead(input, undefined, { clearMentions: true }));
+    this.invalidate();
+  }
+
+  async setArchived(chats: ChatInfo[], archived: boolean): Promise<void> {
+    const folderPeers = chats.map(
+      (chat) => new Api.InputFolderPeer({ peer: this.refs.get(chat.id)!.input, folderId: archived ? 1 : 0 }),
+    );
+    await this.call((c) => c.invoke(new Api.folders.EditPeerFolders({ folderPeers })));
+    this.invalidate();
+  }
+
+  /** seconds: 0 unmutes, Infinity mutes forever. */
+  async setMuted(chat: ChatInfo, seconds: number): Promise<void> {
+    const muteUntil = seconds === 0 ? 0 : seconds === Number.POSITIVE_INFINITY ? 2147483647 : Math.floor(Date.now() / 1000 + seconds);
+    await this.call((c) => c.updateNotifySettings(this.inputOf(chat), { muteUntil }));
+    this.invalidate();
+  }
+
+  /** Adds chats to a folder (creating it if needed) or removes them. Returns the folder's title. */
+  async editFolder(title: string, chats: ChatInfo[], mode: "add" | "remove", create = true): Promise<{ title: string; created: boolean }> {
+    const raw = await this.rawFilters();
+    const wanted = title.trim().toLowerCase();
+    const existing = raw.find((f) => {
+      const t = typeof f?.title === "string" ? f.title : f?.title?.text;
+      return f?.className === "DialogFilter" && String(t ?? "").trim().toLowerCase() === wanted;
+    });
+    if (raw.some((f) => f?.className === "DialogFilterChatlist" && String(f?.title?.text ?? "").trim().toLowerCase() === wanted)) {
+      throw new UserFacingError(`"${title}" is a shared folder (joined via an invite link). Shared folders can't be edited here.`);
+    }
+    const inputs = chats.map((c) => this.refs.get(c.id)!.input);
+    const idsToChange = new Set(chats.map((c) => c.id));
+    if (!existing) {
+      if (mode === "remove") throw new UserFacingError(`There is no folder named "${title}".`);
+      if (!create) throw new UserFacingError(`There is no folder named "${title}". Pass create: true to make it.`);
+      const used = new Set(raw.map((f) => Number(f?.id)).filter((n) => Number.isFinite(n)));
+      let id = 2;
+      while (used.has(id)) id++;
+      const filter = new Api.DialogFilter({
+        id,
+        title: new Api.TextWithEntities({ text: title.trim(), entities: [] }),
+        pinnedPeers: [],
+        includePeers: inputs,
+        excludePeers: [],
+      });
+      await this.call((c) => c.updateDialogFilter(id, filter));
+      this.invalidate();
+      return { title: title.trim(), created: true };
+    }
+    const keep = (list: Any[]) => (list ?? []).filter((p) => !idsToChange.has(this.peerIdOf(p) ?? ""));
+    const includePeers = mode === "add" ? [...keep(existing.includePeers), ...inputs] : keep(existing.includePeers);
+    const pinnedPeers = keep(existing.pinnedPeers);
+    const excludePeers = keep(existing.excludePeers);
+    const filter = new Api.DialogFilter({
+      contacts: existing.contacts,
+      nonContacts: existing.nonContacts,
+      groups: existing.groups,
+      broadcasts: existing.broadcasts,
+      bots: existing.bots,
+      excludeMuted: existing.excludeMuted,
+      excludeRead: existing.excludeRead,
+      excludeArchived: existing.excludeArchived,
+      titleNoanimate: existing.titleNoanimate,
+      id: existing.id,
+      title: existing.title,
+      emoticon: existing.emoticon,
+      color: existing.color,
+      pinnedPeers,
+      includePeers,
+      excludePeers,
+    });
+    await this.call((c) => c.updateDialogFilter(existing.id, filter));
+    this.invalidate();
+    const t = typeof existing.title === "string" ? existing.title : existing.title?.text;
+    return { title: String(t ?? title), created: false };
+  }
+}

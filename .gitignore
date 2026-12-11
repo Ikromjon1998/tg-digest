@@ -1,0 +1,8 @@
+node_modules/
+coverage/
+*.log
+.DS_Store
+.env
+# Never commit a Telegram login or your local settings
+session.txt
+tg-digest-config.json

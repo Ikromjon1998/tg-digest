@@ -1,0 +1,49 @@
+{
+  "name": "tg-digest",
+  "version": "0.1.0",
+  "description": "Unofficial, read-only Telegram reader for Claude (MCP server + Claude Code plugin): summarize the chats you allow, catch up on unread messages, optionally organize chats into folders. Uses the Telegram API with your own api_id.",
+  "license": "MIT",
+  "author": "Ikromjon Ochilov (https://github.com/Ikromjon1998)",
+  "homepage": "https://github.com/Ikromjon1998/tg-digest#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ikromjon1998/tg-digest.git"
+  },
+  "bugs": "https://github.com/Ikromjon1998/tg-digest/issues",
+  "keywords": [
+    "telegram",
+    "mcp",
+    "claude",
+    "claude-code-plugin",
+    "digest",
+    "summaries",
+    "mtproto"
+  ],
+  "bin": {
+    "tg-digest": "dist/tg-digest.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "npm run build && vitest run",
+    "check": "npm run typecheck && npm test && claude plugin validate ."
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.28.2",
+    "teleproto": "^1.236.0",
+    "typescript": "~5.9",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  }
+}

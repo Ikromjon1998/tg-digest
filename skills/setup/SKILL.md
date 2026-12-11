@@ -1,0 +1,46 @@
+---
+name: setup
+description: Set up or check tg-digest, the Telegram reader for Claude — log in to Telegram, choose which chats Claude may read, turn organizing tools on or off, log out. Use when the user wants to connect Telegram, when tg-digest reports it is not logged in, or when they ask what Claude can read.
+---
+
+# Set up tg-digest
+
+The command-line tool is:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/dist/tg-digest.js" <command>
+```
+
+## 1. Check the current state
+
+Run `status` with the Bash tool. It only reads: it shows whether an API key is saved, who is logged in, how many chats Claude may read, and the allow list.
+
+## 2. Log in (the user does this in their own terminal)
+
+Login is interactive, so the user runs it, not you. Never ask for the login code or a password in the chat.
+
+1. Get an API key once: https://my.telegram.org → log in with the phone number → "API development tools" → create an app (any title, e.g. "tg-digest personal"; platform "Desktop"). This gives an `api_id` and `api_hash`, which stay on their computer.
+2. In a terminal run:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/dist/tg-digest.js" login
+   ```
+
+   It asks for the api_id, api_hash, phone number, the code Telegram sends, and the two-step verification password if they set one.
+3. The login shows up in Telegram → Settings → Devices as "tg-digest (Claude)". Ending it there, or running `logout`, revokes access.
+
+## 3. Choose what Claude may read
+
+Names and unread counts of all chats are visible; message text only for allowed chats.
+
+- Easiest: in Telegram, create a chat folder named **Digest** and put the chats in it. That folder is allowed by default.
+- Or allow chats and folders by name: `allow "Chat name"`, `allow --folder "Work"`, and undo with `disallow`. The user can also ask you, and you call `allow_chats` after they confirm.
+- `allow-all on` lets Claude read every chat. Suggest it only if the user asks for it.
+
+## 4. Organizing tools (off by default)
+
+Marking as read, archiving, muting and editing folders need `write-tools on`. After changing it, the tg-digest server has to restart: run `/mcp` and reconnect tg-digest, or restart Claude Code.
+
+## 5. Where things are stored
+
+Settings and the login live in `~/.config/tg-digest` (Windows: `%APPDATA%\tg-digest`; `TG_DIGEST_HOME` overrides). `logout` ends the Telegram login and deletes the saved session.

@@ -1,0 +1,146 @@
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+/** Settings stored in config.json. Everything except the API credentials is safe to edit by hand. */
+export interface Config {
+  /** From https://my.telegram.org → API development tools. */
+  api_id?: number;
+  api_hash?: string;
+  /** Which chats Claude may read. Listing chat names is always allowed; reading messages is not. */
+  allow: {
+    /** Telegram chat folders (by name). Every chat in these folders is readable. */
+    folders: string[];
+    /** Individual chats: numeric id, @username, t.me link, or exact title. */
+    chats: string[];
+  };
+  /** Let Claude read every chat. Off by default. */
+  allow_all: boolean;
+  /** Register the tools that change things (mark read, archive, mute, folders). Off by default. */
+  write_tools: boolean;
+  /** Upper bound for the text one tool call returns. */
+  max_output_chars: number;
+}
+
+export const DEFAULT_FOLDER = "Digest";
+
+export function defaultConfig(): Config {
+  return {
+    allow: { folders: [DEFAULT_FOLDER], chats: [] },
+    allow_all: false,
+    write_tools: false,
+    max_output_chars: 50_000,
+  };
+}
+
+/** Where config.json and session.txt live. */
+export function configDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  if (env.TG_DIGEST_HOME) return env.TG_DIGEST_HOME;
+  if (platform === "win32") return join(env.APPDATA || join(homedir(), "AppData", "Roaming"), "tg-digest");
+  return join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "tg-digest");
+}
+
+function normalize(raw: unknown): Config {
+  const base = defaultConfig();
+  if (!raw || typeof raw !== "object") return base;
+  const r = raw as Record<string, unknown>;
+  const allow = (r.allow && typeof r.allow === "object" ? r.allow : {}) as Record<string, unknown>;
+  const strings = (v: unknown, fallback: string[]): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : fallback;
+  const apiId = typeof r.api_id === "string" ? Number.parseInt(r.api_id, 10) : r.api_id;
+  return {
+    api_id: typeof apiId === "number" && Number.isFinite(apiId) && apiId > 0 ? apiId : undefined,
+    api_hash: typeof r.api_hash === "string" && r.api_hash.trim() ? r.api_hash.trim() : undefined,
+    allow: {
+      folders: strings(allow.folders, base.allow.folders),
+      chats: strings(allow.chats, base.allow.chats),
+    },
+    allow_all: r.allow_all === true,
+    write_tools: r.write_tools === true,
+    max_output_chars:
+      typeof r.max_output_chars === "number" && r.max_output_chars >= 2_000 ? Math.floor(r.max_output_chars) : base.max_output_chars,
+  };
+}
+
+/** Reads and writes config.json and session.txt, keeping both private to the current user. */
+export class ConfigStore {
+  readonly dir: string;
+  readonly configPath: string;
+  readonly sessionPath: string;
+
+  constructor(private readonly env: NodeJS.ProcessEnv = process.env) {
+    this.dir = configDir(env);
+    this.configPath = join(this.dir, "config.json");
+    this.sessionPath = join(this.dir, "session.txt");
+  }
+
+  /** Config with TG_API_ID / TG_API_HASH environment overrides applied. */
+  load(): Config {
+    let cfg = defaultConfig();
+    if (existsSync(this.configPath)) {
+      try {
+        cfg = normalize(JSON.parse(readFileSync(this.configPath, "utf8")));
+      } catch (err) {
+        throw new Error(`Could not read ${this.configPath}: ${(err as Error).message}. Fix or delete the file.`);
+      }
+    }
+    const envId = this.env.TG_API_ID ? Number.parseInt(this.env.TG_API_ID, 10) : undefined;
+    if (envId && Number.isFinite(envId)) cfg.api_id = envId;
+    if (this.env.TG_API_HASH) cfg.api_hash = this.env.TG_API_HASH.trim();
+    return cfg;
+  }
+
+  /** Config exactly as stored on disk (no environment overrides), for editing. */
+  loadStored(): Config {
+    if (!existsSync(this.configPath)) return defaultConfig();
+    return normalize(JSON.parse(readFileSync(this.configPath, "utf8")));
+  }
+
+  save(cfg: Config): void {
+    this.ensureDir();
+    writePrivate(this.configPath, JSON.stringify(cfg, null, 2) + "\n");
+  }
+
+  update(change: (cfg: Config) => void): Config {
+    const cfg = this.loadStored();
+    change(cfg);
+    this.save(cfg);
+    return cfg;
+  }
+
+  loadSession(): string {
+    if (this.env.TG_SESSION) return this.env.TG_SESSION.trim();
+    if (!existsSync(this.sessionPath)) return "";
+    return readFileSync(this.sessionPath, "utf8").trim();
+  }
+
+  saveSession(session: string): void {
+    this.ensureDir();
+    writePrivate(this.sessionPath, session.trim() + "\n");
+  }
+
+  deleteSession(): void {
+    rmSync(this.sessionPath, { force: true });
+  }
+
+  private ensureDir(): void {
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    try {
+      chmodSync(this.dir, 0o700);
+    } catch {
+      /* not supported on this platform */
+    }
+  }
+}
+
+/** Writes a file readable only by its owner, via a temp file so a crash never leaves half a file. */
+function writePrivate(path: string, content: string): void {
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, content, { mode: 0o600 });
+  try {
+    chmodSync(tmp, 0o600);
+  } catch {
+    /* not supported on this platform */
+  }
+  renameSync(tmp, path);
+}
