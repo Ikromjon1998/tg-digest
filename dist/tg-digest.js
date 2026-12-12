@@ -90585,27 +90585,36 @@ function describeChat(c) {
 var import_node_fs = require("node:fs");
 var import_node_os = require("node:os");
 var import_node_path = require("node:path");
-var CONSENT_VERSION = 1;
+var CONSENT_VERSION = 2;
+var DISCLAIMER_URL = "https://github.com/Ikromjon1998/tg-digest/blob/main/DISCLAIMER.md";
 function hasConsent(cfg) {
   return Boolean(cfg.consent && cfg.consent.version >= CONSENT_VERSION);
+}
+function consentOutdated(cfg) {
+  return Boolean(cfg.consent) && !hasConsent(cfg);
 }
 function consentText() {
   return `tg-digest connects your Telegram account to the AI assistant you use it with
 (Claude by Anthropic, or another app that supports MCP).
 
-When you ask the assistant about Telegram, tg-digest sends it:
+What is shared. When you ask the assistant about Telegram, tg-digest sends it:
   \u2022 the names, types and unread counts of your chats,
   \u2022 the text of messages in the chats you allowed, including what other people wrote,
   \u2022 chat descriptions and member counts when you review chats.
-
 The assistant's provider processes this under its own terms and privacy policy
 (for Claude: https://www.anthropic.com/legal/privacy). tg-digest has no server of its
 own: it sends nothing anywhere else and stores nothing except your settings and
 login on this computer.
 
-Telegram's API terms restrict using Telegram data to train or deploy AI models.
-tg-digest trains nothing. Using it within Telegram's terms and the law, including
-for other people's messages in your chats, is your responsibility.
+Your responsibility. tg-digest is free, unofficial software, provided "as is",
+without warranty (MIT License). You use it at your own risk and are responsible for:
+  \u2022 following Telegram's terms. They restrict using Telegram data to train or
+    deploy AI models. tg-digest trains nothing. On Claude Free, Pro or Max, turn
+    off "Help Improve Claude" in the privacy settings to keep chats out of training.
+  \u2022 other people's messages: use tg-digest for your own reading. For work chats or
+    anything beyond personal use, data-protection law (GDPR) may apply to you.
+  \u2022 the actions you approve, such as leaving chats.
+Details: ${DISCLAIMER_URL}
 
 You can withdraw this at any time with: tg-digest consent --revoke`;
 }
@@ -91082,7 +91091,7 @@ function timeZoneNote() {
 }
 
 // src/version.ts
-var VERSION2 = true ? "0.3.0" : "0.0.0-dev";
+var VERSION2 = true ? "0.4.0" : "0.0.0-dev";
 
 // src/telegram.ts
 var UserFacingError = class extends Error {
@@ -91257,7 +91266,7 @@ var TelegramService = class {
     }
     if (this.requireConsent && !hasConsent(cfg)) {
       throw new UserFacingError(
-        `tg-digest shares nothing with the AI assistant until the account owner agrees to it. They have to read and accept the data notice once in a terminal: ${cliCommand("consent")}`
+        consentOutdated(cfg) ? `tg-digest's notice changed since the account owner accepted it, so it shares nothing until they read and accept the new version once in a terminal: ${cliCommand("consent")}` : `tg-digest shares nothing with the AI assistant until the account owner agrees to it. They have to read and accept the data notice once in a terminal: ${cliCommand("consent")}`
       );
     }
     let client;
@@ -92387,6 +92396,10 @@ async function consent(args) {
   const cfg = store.loadStored();
   if (hasConsent(cfg)) console.log(`(You agreed on ${cfg.consent.accepted_at.slice(0, 10)}. Here is the notice again.)
 `);
+  else if (consentOutdated(cfg)) {
+    console.log(`(You agreed to an earlier version on ${cfg.consent.accepted_at.slice(0, 10)}. The notice has changed since then.)
+`);
+  }
   if (!await askConsent()) console.log("Not agreed. tg-digest won't share anything with your AI assistant.");
 }
 async function login(force) {
@@ -92509,9 +92522,8 @@ async function status(svc) {
     console.log(`          Folder${missing.length > 1 ? "s" : ""} not found in Telegram: ${missing.map((m) => `"${m}"`).join(", ")}`);
   }
   console.log(`Writes:   ${cfg.write_tools ? "on (mark read, archive, mute, folders, leave chats)" : "off"}`);
-  console.log(
-    `Consent:  ${hasConsent(cfg) ? `given on ${cfg.consent.accepted_at.slice(0, 10)}` : `not given, so Claude can't read anything yet. Run: ${cliCommand("consent")}`}`
-  );
+  const consentState = hasConsent(cfg) ? `given on ${cfg.consent.accepted_at.slice(0, 10)}` : consentOutdated(cfg) ? `the notice changed since you agreed, so Claude can't read anything until you accept it again. Run: ${cliCommand("consent")}` : `not given, so Claude can't read anything yet. Run: ${cliCommand("consent")}`;
+  console.log(`Consent:  ${consentState}`);
 }
 function describeAllowList(allow2) {
   const parts = [];

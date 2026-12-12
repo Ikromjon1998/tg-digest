@@ -2,7 +2,7 @@
 
 Ask Claude *"what did I miss on Telegram today?"* and get a digest of the chats, groups and channels you choose: what needs your reply, what was decided, and links to the key messages.
 
-> **Unofficial.** tg-digest uses the Telegram API and is part of the Telegram ecosystem, but it is not made by or affiliated with Telegram or Anthropic.
+> **Unofficial. Use at your own risk.** tg-digest uses the Telegram API and is part of the Telegram ecosystem, but it is not made by or affiliated with Telegram or Anthropic. It is free software provided as is, without warranty, and you are responsible for using it within Telegram's terms and the law. Please read the [disclaimer](DISCLAIMER.md) before you start.
 
 tg-digest is an MCP server packaged as a Claude Code plugin. It runs on your computer and talks to Telegram directly, the way the official apps do, with your own API key.
 
@@ -49,7 +49,7 @@ Or from a terminal: `claude plugin marketplace add Ikromjon1998/tg-digest`, then
 
    First it shows what tg-digest will share with your AI assistant and asks you to agree. Then it asks for the api_id, the api_hash, your phone number, the code Telegram sends to your app, and your two-step verification password if you set one. Type these into the terminal, never into a chat.
 
-   If you logged in with version 0.2 or earlier, run `npx -y github:Ikromjon1998/tg-digest consent` once.
+   If you used tg-digest before version 0.4, run `npx -y github:Ikromjon1998/tg-digest consent` once: the notice changed, and the server shares nothing until you accept the new version.
 3. **Choose what Claude may read.** In Telegram, create a folder named **Digest** and add the chats you want summarized. Or allow chats by name with `tg-digest allow "Chat name"`, or just ask Claude to allow a chat.
 
 ## Use it
@@ -137,7 +137,7 @@ Any MCP client that can start a stdio server works the same way.
 
 - **Unofficial app, your own key.** Telegram requires every app to use its own `api_id`, so each user creates one (section 2.1 of the [API terms](https://core.telegram.org/api/terms)).
 - **Sponsored messages.** Apps that show channel content must support Telegram's official sponsored messages (section 3.3). When tg-digest reads a channel it includes them, clearly marked, and reports that they were shown.
-- **AI.** Section 1.5 prohibits using data from Telegram to train, fine-tune, or otherwise develop or deploy AI or machine-learning models. tg-digest trains nothing and stores no messages. It fetches them when you ask, for your own reading. The clause is broad, so read it and decide for yourself. To keep your Telegram content out of model training, turn off model training on your chats in Claude's privacy settings.
+- **AI.** Section 1.5, and Telegram's [Terms of Service for Content Licensing](https://telegram.org/tos/content-licensing), prohibit using data from Telegram to train, fine-tune, or otherwise develop or deploy AI or machine-learning models. tg-digest trains nothing and stores no messages. It fetches them when you ask, for your own reading. The clauses are broad, so read them and decide for yourself. If you use Claude on a Free, Pro or Max plan, turn off **Help Improve Claude** in Claude's privacy settings so your chats aren't used for model training.
 - **No spam or bulk automation.** Telegram can limit accounts that misuse the API. tg-digest only reads, plus the organizing actions you approve.
 
 ## Troubleshooting
@@ -162,8 +162,10 @@ npm run check     # type-check, tests, and `claude plugin validate .`
 
 ## Contributing
 
-Contributions are welcome: bug reports, ideas, docs and code. Local-AI support, QR login and Windows hardening are good places to start. See [CONTRIBUTING.md](CONTRIBUTING.md), and report security problems privately as described in [SECURITY.md](SECURITY.md).
+Contributions are welcome: bug reports, ideas, docs and code. Local-AI support, QR login and Windows hardening are good places to start.
+
+tg-digest is maintained in spare time, so changes come from the people who need them: if you want a feature or a fix, the fastest way to get it is a pull request. Commits in pull requests need a sign-off (`git commit -s`). See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT. The bundled third-party packages and their licenses are listed in [`dist/THIRD_PARTY_LICENSES.txt`](dist/THIRD_PARTY_LICENSES.txt).
+[MIT](LICENSE), provided as is, without warranty: see the [disclaimer](DISCLAIMER.md). The bundled third-party packages and their licenses (MIT, ISC, Apache-2.0, Unlicense) are listed in [`dist/THIRD_PARTY_LICENSES.txt`](dist/THIRD_PARTY_LICENSES.txt).

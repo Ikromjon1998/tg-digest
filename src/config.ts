@@ -27,30 +27,45 @@ export interface Config {
   consent?: { version: number; accepted_at: string };
 }
 
-/** Bump when the disclosure changes materially, so everyone is asked again. */
-export const CONSENT_VERSION = 1;
+/**
+ * Bump when the disclosure changes materially, so everyone is asked again.
+ * 2: adds the "as is" terms, the user's responsibilities and a link to DISCLAIMER.md.
+ */
+export const CONSENT_VERSION = 2;
+
+export const DISCLAIMER_URL = "https://github.com/Ikromjon1998/tg-digest/blob/main/DISCLAIMER.md";
 
 export function hasConsent(cfg: Config): boolean {
   return Boolean(cfg.consent && cfg.consent.version >= CONSENT_VERSION);
+}
+
+/** The owner agreed once, but to an older version of the notice. */
+export function consentOutdated(cfg: Config): boolean {
+  return Boolean(cfg.consent) && !hasConsent(cfg);
 }
 
 export function consentText(): string {
   return `tg-digest connects your Telegram account to the AI assistant you use it with
 (Claude by Anthropic, or another app that supports MCP).
 
-When you ask the assistant about Telegram, tg-digest sends it:
+What is shared. When you ask the assistant about Telegram, tg-digest sends it:
   • the names, types and unread counts of your chats,
   • the text of messages in the chats you allowed, including what other people wrote,
   • chat descriptions and member counts when you review chats.
-
 The assistant's provider processes this under its own terms and privacy policy
 (for Claude: https://www.anthropic.com/legal/privacy). tg-digest has no server of its
 own: it sends nothing anywhere else and stores nothing except your settings and
 login on this computer.
 
-Telegram's API terms restrict using Telegram data to train or deploy AI models.
-tg-digest trains nothing. Using it within Telegram's terms and the law, including
-for other people's messages in your chats, is your responsibility.
+Your responsibility. tg-digest is free, unofficial software, provided "as is",
+without warranty (MIT License). You use it at your own risk and are responsible for:
+  • following Telegram's terms. They restrict using Telegram data to train or
+    deploy AI models. tg-digest trains nothing. On Claude Free, Pro or Max, turn
+    off "Help Improve Claude" in the privacy settings to keep chats out of training.
+  • other people's messages: use tg-digest for your own reading. For work chats or
+    anything beyond personal use, data-protection law (GDPR) may apply to you.
+  • the actions you approve, such as leaving chats.
+Details: ${DISCLAIMER_URL}
 
 You can withdraw this at any time with: tg-digest consent --revoke`;
 }

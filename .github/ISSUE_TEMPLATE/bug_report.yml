@@ -1,0 +1,44 @@
+name: Bug report
+description: Something in tg-digest doesn't work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! tg-digest is a free project maintained in spare time, so there's no promised response time. A pull request with a fix is the fastest way to get it solved (see CONTRIBUTING.md).
+
+        **Security problem?** Don't open an issue: report it privately as described in SECURITY.md.
+
+        **Don't post personal data.** Remove names, phone numbers, usernames and message text from real chats, and never share your api_hash or anything from `session.txt`: it gives full access to your Telegram account.
+  - type: input
+    id: version
+    attributes:
+      label: tg-digest version
+      description: The output of `npx -y github:Ikromjon1998/tg-digest version`.
+      placeholder: "0.4.0"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Where you run it
+      description: Your AI client and its version, your operating system, and your Node.js version.
+      placeholder: "Claude Code 2.1.90, macOS 15, Node 22"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. Include error messages, with personal data removed.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I removed personal data, my api_hash and session details from this report.
+          required: true
+        - label: I read the [disclaimer](https://github.com/Ikromjon1998/tg-digest/blob/main/DISCLAIMER.md) and understand that tg-digest is provided as is.
+          required: true

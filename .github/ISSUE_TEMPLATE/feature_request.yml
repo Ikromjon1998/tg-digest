@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest an idea for tg-digest.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! tg-digest is maintained in spare time, so features are built by the people who need them. The best way to get one is a pull request. Open this issue first if you'd like to check that the change would be accepted. See CONTRIBUTING.md.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How could it work?
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you build it?
+      options:
+        - Yes, I'll open a pull request
+        - Maybe, with some guidance
+        - No, I'm only suggesting it
+    validations:
+      required: true

@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { type ChatInfo, checkAccess, chatMatchesRef, describeChat, foldersOf, idsFromRef, resolveChat, usernameFromRef } from "./access.js";
-import { CONSENT_VERSION, ConfigStore, DEFAULT_FOLDER, consentText, hasConsent } from "./config.js";
+import { CONSENT_VERSION, ConfigStore, DEFAULT_FOLDER, consentOutdated, consentText, hasConsent } from "./config.js";
 import {
   CONNECT_TIMEOUT_MS,
   TelegramService,
@@ -95,6 +95,9 @@ async function consent(args: string[]): Promise<void> {
   requireTty("consent");
   const cfg = store.loadStored();
   if (hasConsent(cfg)) console.log(`(You agreed on ${cfg.consent!.accepted_at.slice(0, 10)}. Here is the notice again.)\n`);
+  else if (consentOutdated(cfg)) {
+    console.log(`(You agreed to an earlier version on ${cfg.consent!.accepted_at.slice(0, 10)}. The notice has changed since then.)\n`);
+  }
   if (!(await askConsent())) console.log("Not agreed. tg-digest won't share anything with your AI assistant.");
 }
 
@@ -221,9 +224,12 @@ async function status(svc: TelegramService): Promise<void> {
     console.log(`          Folder${missing.length > 1 ? "s" : ""} not found in Telegram: ${missing.map((m) => `"${m}"`).join(", ")}`);
   }
   console.log(`Writes:   ${cfg.write_tools ? "on (mark read, archive, mute, folders, leave chats)" : "off"}`);
-  console.log(
-    `Consent:  ${hasConsent(cfg) ? `given on ${cfg.consent!.accepted_at.slice(0, 10)}` : `not given, so Claude can't read anything yet. Run: ${cliCommand("consent")}`}`,
-  );
+  const consentState = hasConsent(cfg)
+    ? `given on ${cfg.consent!.accepted_at.slice(0, 10)}`
+    : consentOutdated(cfg)
+      ? `the notice changed since you agreed, so Claude can't read anything until you accept it again. Run: ${cliCommand("consent")}`
+      : `not given, so Claude can't read anything yet. Run: ${cliCommand("consent")}`;
+  console.log(`Consent:  ${consentState}`);
 }
 
 function describeAllowList(allow: { folders: string[]; chats: string[] }): string {

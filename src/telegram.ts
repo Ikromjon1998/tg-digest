@@ -14,7 +14,7 @@ import {
   resolveChat,
 } from "./access.js";
 import type { Config, ConfigStore } from "./config.js";
-import { DEFAULT_FOLDER, hasConsent } from "./config.js";
+import { DEFAULT_FOLDER, consentOutdated, hasConsent } from "./config.js";
 import { type SimpleMsg, type SponsoredInfo, displayName, normalizeMessage } from "./format.js";
 import { VERSION } from "./version.js";
 
@@ -256,7 +256,9 @@ export class TelegramService {
     }
     if (this.requireConsent && !hasConsent(cfg)) {
       throw new UserFacingError(
-        `tg-digest shares nothing with the AI assistant until the account owner agrees to it. They have to read and accept the data notice once in a terminal: ${cliCommand("consent")}`,
+        consentOutdated(cfg)
+          ? `tg-digest's notice changed since the account owner accepted it, so it shares nothing until they read and accept the new version once in a terminal: ${cliCommand("consent")}`
+          : `tg-digest shares nothing with the AI assistant until the account owner agrees to it. They have to read and accept the data notice once in a terminal: ${cliCommand("consent")}`,
       );
     }
     let client: TelegramClient;

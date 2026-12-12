@@ -1,0 +1,38 @@
+# Disclaimer
+
+**In short:** tg-digest is free, unofficial software. It runs on your own computer, with your own Telegram account, your own Telegram API key and the AI assistant you choose. You use it at your own risk, and you are responsible for how you use it.
+
+## No warranty, limited liability
+
+tg-digest is provided "as is", without warranty of any kind, under the [MIT License](LICENSE). It can contain bugs, can stop working when Telegram or your AI client changes, and can be wrong. The same goes for the summaries, reports and suggestions your AI assistant writes from its output: check anything important yourself before you act on it.
+
+The authors and contributors are not liable for any damage that results from using tg-digest, for example lost messages or chats, chats you left, or restrictions on your Telegram account. This does not limit liability for intent or gross negligence, for injury to life, body or health, or in any other case where the law does not allow liability to be limited.
+
+## Not affiliated with Telegram or Anthropic
+
+tg-digest is an independent open-source project. Telegram and Anthropic do not make, endorse or support it. "Telegram" and "Claude" are trademarks of their owners and are used here only to say what tg-digest works with.
+
+## Your data
+
+- tg-digest runs on your computer. Its authors run no server, collect no analytics and never receive your data.
+- Your Telegram login and settings are saved only on your computer. [SECURITY.md](SECURITY.md) explains where, and how they are protected.
+- Nothing is shared with your AI assistant until you accept the notice that `login` and `consent` show. `consent --revoke` withdraws your agreement, and `logout` ends the Telegram login.
+- When you ask your AI assistant about your chats, tg-digest gives it what it needs from the chats you allowed, including messages written by other people. From then on your AI provider handles that data under its own terms and privacy policy (for Claude: [Anthropic's privacy policy](https://www.anthropic.com/legal/privacy)). tg-digest has no control over it.
+
+## Your responsibilities
+
+By using tg-digest you accept that you are responsible for:
+
+1. **Following Telegram's terms.** You create your own `api_id`, so you accept Telegram's [Terms of Service](https://telegram.org/tos) and [API Terms of Service](https://core.telegram.org/api/terms) yourself. Telegram can restrict or ban accounts and apps that break them.
+2. **How Telegram data meets AI.** Section 1.5 of Telegram's API terms and its [Terms of Service for Content Licensing](https://telegram.org/tos/content-licensing) prohibit using data from Telegram to train, fine-tune or otherwise develop, benchmark or deploy AI models. The content-licensing terms allow exceptions only when every user involved explicitly agrees. tg-digest trains nothing and stores no messages: it fetches them when you ask, for your own reading. These clauses are broad, so read them and decide whether your use fits. If you use Claude on a Free, Pro or Max plan, turn off **Help Improve Claude** in Claude's privacy settings, so your chats are not used to train models.
+3. **Other people's privacy.** Your chats contain messages, names and phone numbers of other people. Use tg-digest for your own personal reading. If you use it for work or anything beyond personal use, data-protection law such as the GDPR may apply to you, and it is up to you to make sure you may pass those messages to an AI provider.
+4. **What you approve.** The tools that change your Telegram account (mark as read, archive, mute, folders, leave chats) are off by default and only exist after you turn them on. Your AI client asks before it uses them unless you told it not to, and leaving chats always asks you directly. Check before you approve: to rejoin a private group you left, you need a new invite.
+5. **What you do with the results.** AI summaries can miss things or be wrong, and messages in your chats can try to trick the assistant (prompt injection). The safeguards described in [SECURITY.md](SECURITY.md) reduce that risk but can't remove it.
+
+## Support
+
+tg-digest is maintained in spare time. There is no promise of support, fixes, updates or response times, and the project can change or stop at any time. Bug reports are welcome. If you need a feature or a fix, the fastest way to get it is to build it and open a pull request: see [CONTRIBUTING.md](CONTRIBUTING.md). Please report security problems privately, as [SECURITY.md](SECURITY.md) describes.
+
+## Not legal advice
+
+This page explains how tg-digest works and what you are responsible for. It is not legal advice. If you are unsure whether your use is allowed, ask a lawyer.

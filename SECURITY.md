@@ -4,6 +4,8 @@
 
 Please don't open a public issue. Report it privately on GitHub: open the **Security** tab of this repository and choose **Report a vulnerability** (https://github.com/Ikromjon1998/tg-digest/security/advisories/new). If that button isn't there, open an issue that only asks for a private contact, with no details.
 
+Fixes go into the latest version only. tg-digest is maintained in spare time and has no bug bounty, so please allow some time for a reply.
+
 ## Where your data goes
 
 - **Local only.** tg-digest runs on your computer as an MCP server that talks to its client over stdio. It opens no network port, has no server of its own, and sends no analytics.
@@ -40,5 +42,5 @@ Messages are written by other people and can contain instructions meant for the 
 
 ## Known limitations
 
-- Telegram's API terms (section 1.5) restrict using Telegram data to train or deploy AI models. tg-digest trains nothing and stores no messages, but the clause is broad. See the README.
+- Telegram's API terms (section 1.5) and its Terms of Service for Content Licensing restrict using Telegram data to train or deploy AI models. tg-digest trains nothing and stores no messages, but the clauses are broad. See [DISCLAIMER.md](DISCLAIMER.md).
 - The confirmation dialog is tested with 2025-revision MCP clients (what Claude Code uses today). The path for 2026-07-28-revision clients follows the MCP SDK's documented flow but hasn't been tested with a real client yet. It refuses rather than acts if anything goes wrong.

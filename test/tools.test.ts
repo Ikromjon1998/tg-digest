@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import type { TelegramClient } from "teleproto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Config, ConfigStore, defaultConfig } from "../src/config.js";
+import { CONSENT_VERSION, type Config, ConfigStore, consentText, defaultConfig } from "../src/config.js";
 import { TelegramService } from "../src/telegram.js";
 import { createMcpServer } from "../src/tools.js";
 import { FakeClient, NOW } from "./fake-client.js";
@@ -30,7 +30,7 @@ async function setup(
     ...defaultConfig(),
     api_id: 12345,
     api_hash: "a".repeat(32),
-    consent: opts.consent === false ? undefined : { version: 1, accepted_at: "2026-12-12T10:00:00.000Z" },
+    consent: opts.consent === false ? undefined : { version: CONSENT_VERSION, accepted_at: "2026-12-12T10:00:00.000Z" },
     ...opts.config,
   });
   if (opts.loggedIn !== false) store.saveSession("fake-session");
@@ -391,8 +391,21 @@ describe("consent", () => {
   });
 
   it("asks again when the notice has a newer version", async () => {
-    const { call } = await setup({ config: { consent: { version: 0, accepted_at: "2026-01-01T00:00:00Z" } } });
-    expect((await call("get_unread")).isError).toBe(true);
+    const { call, fake } = await setup({ config: { consent: { version: CONSENT_VERSION - 1, accepted_at: "2026-01-01T00:00:00Z" } } });
+    const r = await call("get_unread");
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/notice changed since the account owner accepted it/);
+    expect(r.text).toMatch(/consent/);
+    expect(fake.connected).toBe(false);
+  });
+
+  it("states the terms and links the disclaimer", () => {
+    const text = consentText();
+    expect(text).toMatch(/"as is"/);
+    expect(text).toMatch(/at your own risk/);
+    expect(text).toMatch(/Help Improve Claude/);
+    expect(text).toContain("https://github.com/Ikromjon1998/tg-digest/blob/main/DISCLAIMER.md");
+    expect(text).toContain("https://www.anthropic.com/legal/privacy");
   });
 });
 

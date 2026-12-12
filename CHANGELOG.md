@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- **Updated notice.** The consent notice now also says that tg-digest is provided as is, without warranty, and what you are responsible for: Telegram's terms (including turning off model training on your chats), other people's messages, and the actions you approve. It links to the new [DISCLAIMER.md](DISCLAIMER.md). Everyone is asked to accept it once more: run `consent`. Until then the server shares nothing and says why.
+- `status` and `consent` say when you agreed to an earlier version of the notice.
+- **Contributing:** commits in pull requests need a DCO sign-off (`git commit -s`), checked on every pull request. Added a Code of Conduct, issue and pull request templates, and clearer expectations in `CONTRIBUTING.md`.
+- CI runs with read-only repository permissions.
+
 ## 0.3.0
 
 - **Consent.** The MCP server shares nothing until the account owner has read and accepted a notice about what is sent to the AI assistant. `login` asks for it; `consent` and `consent --revoke` manage it. If you logged in with an earlier version, run `consent` once.
