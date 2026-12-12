@@ -15497,7 +15497,7 @@ var require_Utils = __commonJS({
       encodeWaveform: () => encodeWaveform,
       getAppropriatedPartSize: () => getAppropriatedPartSize,
       getAttributes: () => getAttributes,
-      getDisplayName: () => getDisplayName,
+      getDisplayName: () => getDisplayName2,
       getExtension: () => getExtension,
       getFileInfo: () => getFileInfo,
       getInnerText: () => getInnerText,
@@ -16094,7 +16094,7 @@ var require_Utils = __commonJS({
       while (~mask.indexOf(s[s.length - 1])) s = s.slice(0, -1);
       return s;
     }
-    function getDisplayName(entity) {
+    function getDisplayName2(entity) {
       if (entity instanceof require_tl_generated_api.Api.User) {
         if (entity.lastName && entity.firstName) return `${entity.firstName} ${entity.lastName}`;
         else if (entity.firstName) return entity.firstName;
@@ -16325,7 +16325,7 @@ var require_Utils = __commonJS({
     exports2.encodeWaveform = encodeWaveform;
     exports2.getAppropriatedPartSize = getAppropriatedPartSize;
     exports2.getAttributes = getAttributes;
-    exports2.getDisplayName = getDisplayName;
+    exports2.getDisplayName = getDisplayName2;
     exports2.getExtension = getExtension;
     exports2.getFileInfo = getFileInfo;
     exports2.getInnerText = getInnerText;
@@ -78701,6 +78701,9 @@ function modernOnlyStrictRejection(route, supportedVersions) {
 function parseSchema(schema, data) {
   return safeParse2(schema, data);
 }
+function shapeKeys(schemas) {
+  return new Set(schemas.flatMap((schema) => Object.keys(schema.shape)));
+}
 function isStandardSchema(schema) {
   if (schema == null) return false;
   const schemaType = typeof schema;
@@ -78768,6 +78771,50 @@ async function validateStandardSchema(schema, data) {
     data: result.value
   };
 }
+function zodEmittedPattern(schema) {
+  const jsonSchema = toJSONSchema(schema, {
+    target: JSON_SCHEMA_CONVERSION_TARGET,
+    io: "input"
+  });
+  return typeof jsonSchema.pattern === "string" ? jsonSchema.pattern : void 0;
+}
+var DATETIME_FRACTION_DIGITS = /\\\.\\d\{(\d+)\}/;
+function datetimeReferenceSchemas(pattern) {
+  const fractionDigits = DATETIME_FRACTION_DIGITS.exec(pattern);
+  const precisions = [
+    void 0,
+    -1,
+    0
+  ];
+  if (fractionDigits) precisions.push(Number(fractionDigits[1]));
+  return [false, true].flatMap((local) => [false, true].flatMap((offset) => precisions.map((precision) => iso_exports.datetime({
+    local,
+    offset,
+    precision
+  }))));
+}
+function referencePatternsForFormat(format, pattern) {
+  let referenceSchemas;
+  switch (format) {
+    case "email":
+      referenceSchemas = [email2()];
+      break;
+    case "uri":
+      referenceSchemas = [url()];
+      break;
+    case "date":
+      referenceSchemas = [iso_exports.date()];
+      break;
+    case "date-time":
+      referenceSchemas = datetimeReferenceSchemas(pattern);
+      break;
+  }
+  return new Set(referenceSchemas.map((schema) => zodEmittedPattern(schema)).filter((emitted) => emitted !== void 0));
+}
+function isLibraryFormatPattern(format, pattern, vendor) {
+  if (vendor !== "zod") return true;
+  return referencePatternsForFormat(format, pattern).has(pattern);
+}
 function promptArgumentsFromStandardSchema(schema, logger = console) {
   const jsonSchema = standardSchemaToJsonSchema(schema, "input", logger);
   const properties = jsonSchema.properties || {};
@@ -78777,6 +78824,169 @@ function promptArgumentsFromStandardSchema(schema, logger = console) {
     description: prop?.description,
     required: required2.includes(name)
   }));
+}
+function isJsonObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function convertStandardElicitationSchema(schema) {
+  try {
+    return standardSchemaToJsonSchema(schema, "input");
+  } catch (error62) {
+    const detail = error62 instanceof Error ? error62.message : String(error62);
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Elicitation requestedSchema must describe an object with flat primitive properties: ${detail}`);
+  }
+}
+var ANNOTATION_ONLY_JSON_SCHEMA_KEYWORDS = /* @__PURE__ */ new Set([
+  "$comment",
+  "deprecated",
+  "description",
+  "examples",
+  "readOnly",
+  "title",
+  "writeOnly"
+]);
+function isAnnotationOnlyJsonSchemaKeyword(key) {
+  return ANNOTATION_ONLY_JSON_SCHEMA_KEYWORDS.has(key) || key.startsWith("x-");
+}
+var ROOT_KEYS = /* @__PURE__ */ (() => /* @__PURE__ */ new Set(["$schema", ...Object.keys(ElicitRequestFormParamsSchema.shape.requestedSchema.shape)]))();
+var PROPERTY_KEYS_BY_TYPE = {
+  string: /* @__PURE__ */ shapeKeys([
+    StringSchemaSchema,
+    UntitledSingleSelectEnumSchemaSchema,
+    TitledSingleSelectEnumSchemaSchema,
+    LegacyTitledEnumSchemaSchema
+  ]),
+  number: /* @__PURE__ */ shapeKeys([NumberSchemaSchema]),
+  integer: /* @__PURE__ */ shapeKeys([NumberSchemaSchema]),
+  boolean: /* @__PURE__ */ shapeKeys([BooleanSchemaSchema]),
+  array: /* @__PURE__ */ shapeKeys([UntitledMultiSelectEnumSchemaSchema, TitledMultiSelectEnumSchemaSchema])
+};
+var SUPPORTED_STRING_FORMATS = /* @__PURE__ */ (() => new Set(StringSchemaSchema.shape.format.unwrap().options))();
+function walkProperty(node2, path, vendor, unsupported) {
+  if (!isJsonObject(node2)) return node2;
+  const allowedKeys = typeof node2.type === "string" && Object.hasOwn(PROPERTY_KEYS_BY_TYPE, node2.type) ? PROPERTY_KEYS_BY_TYPE[node2.type] : void 0;
+  if (allowedKeys === void 0) return node2;
+  const pruned = {};
+  for (const [key, value] of Object.entries(node2)) if (allowedKeys.has(key) || isAnnotationOnlyJsonSchemaKeyword(key)) pruned[key] = value;
+  else if (key === "pattern" && node2.type === "string" && typeof node2.format === "string") {
+    if (!SUPPORTED_STRING_FORMATS.has(node2.format)) pruned[key] = value;
+    else if (typeof value !== "string" || !isLibraryFormatPattern(node2.format, value, vendor)) unsupported.push(`${path}.${key}`);
+  } else unsupported.push(`${path}.${key}`);
+  return pruned;
+}
+function walkRequestedSchema(converted, vendor) {
+  const pruned = {};
+  const unsupported = [];
+  for (const [key, value] of Object.entries(converted)) if (key === "properties" && isJsonObject(value)) pruned[key] = Object.fromEntries(Object.entries(value).map(([name, node2]) => [name, walkProperty(node2, `properties.${name}`, vendor, unsupported)]));
+  else if (ROOT_KEYS.has(key)) pruned[key] = value;
+  else if (!isAnnotationOnlyJsonSchemaKeyword(key)) unsupported.push(key);
+  if (unsupported.length > 0) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Elicitation requestedSchema contains unsupported JSON Schema constraint(s) after Standard Schema conversion: ${unsupported.join(", ")}`);
+  return pruned;
+}
+function describeUnsupportedProperties(pruned, fallback) {
+  if (!isJsonObject(pruned.properties)) return fallback;
+  const offenders = Object.entries(pruned.properties).filter(([, node2]) => !parseSchema(PrimitiveSchemaDefinitionSchema, node2).success).map(([name]) => `properties.${name}`);
+  return offenders.length > 0 ? offenders.join(", ") : fallback;
+}
+function findDroppedConstraintPaths(original, parsed, path = "") {
+  if (Array.isArray(original) && Array.isArray(parsed)) return original.flatMap((item, index) => findDroppedConstraintPaths(item, parsed[index], `${path}[${index}]`));
+  if (!isJsonObject(original) || !isJsonObject(parsed)) return [];
+  return Object.entries(original).flatMap(([key, value]) => {
+    const childPath = path ? `${path}.${key}` : key;
+    if (!Object.prototype.hasOwnProperty.call(parsed, key)) return isAnnotationOnlyJsonSchemaKeyword(key) ? [] : [childPath];
+    return findDroppedConstraintPaths(value, parsed[key], childPath);
+  });
+}
+function normalizeElicitInputParams(input2) {
+  if (!isStandardSchema(input2.requestedSchema)) return {
+    ...input2,
+    mode: "form",
+    requestedSchema: input2.requestedSchema
+  };
+  const vendor = input2.requestedSchema["~standard"].vendor;
+  const pruned = walkRequestedSchema(convertStandardElicitationSchema(input2.requestedSchema), vendor);
+  const parsed = parseSchema(ElicitRequestFormParamsSchema.shape.requestedSchema, pruned);
+  if (!parsed.success) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Elicitation requestedSchema only supports flat primitive properties (string, number, integer, boolean, and string enums): ${describeUnsupportedProperties(pruned, parsed.error.message)}`);
+  const droppedConstraints = findDroppedConstraintPaths(pruned, parsed.data);
+  if (droppedConstraints.length > 0) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Elicitation requestedSchema contains unsupported JSON Schema constraint(s) after Standard Schema conversion: ${droppedConstraints.join(", ")}`);
+  const danglingRequired = (parsed.data.required ?? []).filter((key) => !Object.prototype.hasOwnProperty.call(parsed.data.properties, key));
+  if (danglingRequired.length > 0) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Elicitation requestedSchema lists required properties that are not defined in properties: ${danglingRequired.join(", ")}`);
+  return {
+    ...input2,
+    mode: "form",
+    requestedSchema: parsed.data
+  };
+}
+function buildInputRequired(spec) {
+  const hasInputRequests = spec.inputRequests !== void 0 && Object.keys(spec.inputRequests).length > 0;
+  const hasRequestState = typeof spec.requestState === "string";
+  if (!hasInputRequests && !hasRequestState) throw new TypeError("inputRequired() requires at least one of inputRequests (with at least one entry) or requestState (spec: every InputRequiredResult MUST include at least one of the two)");
+  return {
+    resultType: "input_required",
+    ...spec.inputRequests !== void 0 && { inputRequests: spec.inputRequests },
+    ...spec.requestState !== void 0 && { requestState: spec.requestState }
+  };
+}
+var inputRequired = /* @__PURE__ */ Object.assign(buildInputRequired, {
+  elicit(params) {
+    try {
+      return {
+        method: "elicitation/create",
+        params: normalizeElicitInputParams(params)
+      };
+    } catch (error62) {
+      throw error62 instanceof ProtocolError ? new TypeError(error62.message, { cause: error62 }) : error62;
+    }
+  },
+  elicitUrl(params) {
+    return {
+      method: "elicitation/create",
+      params: {
+        ...params,
+        mode: "url"
+      }
+    };
+  },
+  createMessage(params) {
+    return {
+      method: "sampling/createMessage",
+      params
+    };
+  },
+  listRoots() {
+    return { method: "roots/list" };
+  }
+});
+function acceptedContent(responses, key, schema) {
+  const view = inputResponse(responses, key);
+  if (view.kind !== "elicit" || view.action !== "accept" || view.content === void 0) return void 0;
+  if (schema === void 0) return view.content;
+  const outcome = schema["~standard"].validate(view.content);
+  if (outcome instanceof Promise) throw new TypeError("acceptedContent(responses, key, schema) requires a synchronously-validating schema");
+  return outcome.issues === void 0 ? outcome.value : void 0;
+}
+function inputResponse(responses, key) {
+  if (responses === void 0 || typeof responses !== "object" || responses === null) return { kind: "missing" };
+  const entry = responses[key];
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return { kind: "missing" };
+  const candidate = entry;
+  if (candidate["action"] === "accept" || candidate["action"] === "decline" || candidate["action"] === "cancel") {
+    const content = candidate["content"];
+    return {
+      kind: "elicit",
+      action: candidate["action"],
+      ...content !== null && typeof content === "object" && !Array.isArray(content) && { content }
+    };
+  }
+  if (Array.isArray(candidate["roots"])) return {
+    kind: "roots",
+    roots: candidate["roots"]
+  };
+  if (typeof candidate["role"] === "string" && candidate["content"] !== void 0) return {
+    kind: "sampling",
+    result: candidate
+  };
+  return { kind: "missing" };
 }
 var REQUEST_STATE_ONLY_LEG_PACING_MS = 250;
 function inputRequiredRoundsExceededMessage(method, maxRounds) {
@@ -90375,6 +90585,30 @@ function describeChat(c) {
 var import_node_fs = require("node:fs");
 var import_node_os = require("node:os");
 var import_node_path = require("node:path");
+var CONSENT_VERSION = 1;
+function hasConsent(cfg) {
+  return Boolean(cfg.consent && cfg.consent.version >= CONSENT_VERSION);
+}
+function consentText() {
+  return `tg-digest connects your Telegram account to the AI assistant you use it with
+(Claude by Anthropic, or another app that supports MCP).
+
+When you ask the assistant about Telegram, tg-digest sends it:
+  \u2022 the names, types and unread counts of your chats,
+  \u2022 the text of messages in the chats you allowed, including what other people wrote,
+  \u2022 chat descriptions and member counts when you review chats.
+
+The assistant's provider processes this under its own terms and privacy policy
+(for Claude: https://www.anthropic.com/legal/privacy). tg-digest has no server of its
+own: it sends nothing anywhere else and stores nothing except your settings and
+login on this computer.
+
+Telegram's API terms restrict using Telegram data to train or deploy AI models.
+tg-digest trains nothing. Using it within Telegram's terms and the law, including
+for other people's messages in your chats, is your responsibility.
+
+You can withdraw this at any time with: tg-digest consent --revoke`;
+}
 var DEFAULT_FOLDER = "Digest";
 function defaultConfig() {
   return {
@@ -90405,8 +90639,15 @@ function normalize(raw) {
     },
     allow_all: r.allow_all === true,
     write_tools: r.write_tools === true,
-    max_output_chars: typeof r.max_output_chars === "number" && r.max_output_chars >= 2e3 ? Math.floor(r.max_output_chars) : base.max_output_chars
+    max_output_chars: typeof r.max_output_chars === "number" && r.max_output_chars >= 2e3 ? Math.floor(r.max_output_chars) : base.max_output_chars,
+    consent: normalizeConsent(r.consent)
   };
+}
+function normalizeConsent(v) {
+  if (!v || typeof v !== "object") return void 0;
+  const c = v;
+  if (typeof c.version !== "number" || typeof c.accepted_at !== "string") return void 0;
+  return { version: c.version, accepted_at: c.accepted_at };
 }
 var ConfigStore = class {
   constructor(env = process.env) {
@@ -90841,7 +91082,7 @@ function timeZoneNote() {
 }
 
 // src/version.ts
-var VERSION2 = true ? "0.2.0" : "0.0.0-dev";
+var VERSION2 = true ? "0.3.0" : "0.0.0-dev";
 
 // src/telegram.ts
 var UserFacingError = class extends Error {
@@ -90979,6 +91220,7 @@ var TelegramService = class {
     this.makeClient = makeClient;
     this.connectTimeoutMs = opts.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
     this.callTimeoutMs = opts.callTimeoutMs ?? CALL_TIMEOUT_MS;
+    this.requireConsent = opts.requireConsent ?? true;
   }
   store;
   makeClient;
@@ -90992,6 +91234,7 @@ var TelegramService = class {
   fullInfo = /* @__PURE__ */ new Map();
   connectTimeoutMs;
   callTimeoutMs;
+  requireConsent;
   config() {
     return this.store.load();
   }
@@ -91010,6 +91253,11 @@ var TelegramService = class {
     if (!cfg.api_id || !cfg.api_hash || !session) {
       throw new UserFacingError(
         `tg-digest is not logged in to Telegram yet. Log in once in a terminal (it asks for the api_id and api_hash from https://my.telegram.org, then your phone number and a login code): ${loginCommand()}`
+      );
+    }
+    if (this.requireConsent && !hasConsent(cfg)) {
+      throw new UserFacingError(
+        `tg-digest shares nothing with the AI assistant until the account owner agrees to it. They have to read and accept the data notice once in a terminal: ${cliCommand("consent")}`
       );
     }
     let client;
@@ -91392,6 +91640,30 @@ async function run(fn) {
   } catch (err) {
     if (err instanceof UserFacingError) return fail(err.message);
     return fail(`Error: ${friendlyError(err)}`);
+  }
+}
+var confirmSchema = external_exports.object({ confirm: external_exports.boolean().describe("Confirm") });
+async function askUser(server, ctx, key, message) {
+  const req = ctx?.mcpReq;
+  const responses = req?.inputResponses;
+  if (responses && Object.prototype.hasOwnProperty.call(responses, key)) {
+    return acceptedContent(responses, key, confirmSchema)?.confirm === true ? { ok: true, asked: true } : { ok: false, reason: "you didn't confirm" };
+  }
+  if (!server.server.getClientCapabilities()?.elicitation || !req?.elicitInput) return { ok: true, asked: false };
+  try {
+    const res = await req.elicitInput({
+      mode: "form",
+      message,
+      requestedSchema: { type: "object", properties: { confirm: { type: "boolean", title: "Yes, go ahead" } }, required: ["confirm"] }
+    });
+    if (res.action === "accept" && res.content?.confirm === true) return { ok: true, asked: true };
+    return { ok: false, reason: res.action === "accept" ? "you didn't tick the box" : `you chose ${res.action === "decline" ? "Decline" : "Cancel"}` };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/2026-07-28|inputRequired|input_required|multi-round/i.test(msg)) {
+      return { pending: inputRequired({ inputRequests: { [key]: inputRequired.elicit({ message, requestedSchema: confirmSchema }) } }) };
+    }
+    return { ok: false, reason: `the confirmation prompt couldn't be shown (${msg})` };
   }
 }
 var KIND_LABEL = {
@@ -91831,29 +92103,40 @@ ${blocks.join("\n\n")}`.trimEnd();
       }),
       annotations: { title: "Allow Claude to read chats", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
     },
-    async (args) => run(async () => {
-      if (!args.chats.length && !args.folders.length) throw new UserFacingError("Name at least one chat or folder.");
-      const added = [];
-      const resolved = [];
-      for (const ref of args.chats) resolved.push(await svc.resolveAny(ref));
-      const folderNames = args.folders.map((f) => f.trim());
-      if (folderNames.length) {
-        const existing = new Set((await svc.folders(true)).map((f) => f.title.trim().toLowerCase()));
-        const missing = folderNames.filter((f) => !existing.has(f.toLowerCase()));
-        if (missing.length) throw new UserFacingError(`No Telegram folder named ${missing.map((m) => `"${m}"`).join(", ")}. list_folders shows the names.`);
-      }
-      store2.update((c) => {
-        for (const chat of resolved) {
-          if (!c.allow.chats.includes(chat.id)) c.allow.chats.push(chat.id);
-          added.push(`chat ${describeChat(chat)}`);
+    async (args, ctx) => {
+      let pending;
+      const result = await run(async () => {
+        if (!args.chats.length && !args.folders.length) throw new UserFacingError("Name at least one chat or folder.");
+        const added = [];
+        const resolved = [];
+        for (const ref of args.chats) resolved.push(await svc.resolveAny(ref));
+        const folderNames = args.folders.map((f) => f.trim());
+        if (folderNames.length) {
+          const existing = new Set((await svc.folders(true)).map((f) => f.title.trim().toLowerCase()));
+          const missing = folderNames.filter((f) => !existing.has(f.toLowerCase()));
+          if (missing.length) throw new UserFacingError(`No Telegram folder named ${missing.map((m) => `"${m}"`).join(", ")}. list_folders shows the names.`);
         }
-        for (const f of folderNames) {
-          if (!c.allow.folders.some((x) => x.toLowerCase() === f.toLowerCase())) c.allow.folders.push(f);
-          added.push(`folder "${f}"`);
+        const what = [...resolved.map((c) => `"${c.title}"`), ...folderNames.map((f) => `every chat in the folder "${f}"`)].join(", ");
+        const answer = await askUser(server, ctx, "allow", `Let Claude read the messages in ${what}?`);
+        if ("pending" in answer) {
+          pending = answer.pending;
+          return "";
         }
+        if (!answer.ok) return `Nothing was allowed: ${answer.reason}.`;
+        store2.update((c) => {
+          for (const chat of resolved) {
+            if (!c.allow.chats.includes(chat.id)) c.allow.chats.push(chat.id);
+            added.push(`chat ${describeChat(chat)}`);
+          }
+          for (const f of folderNames) {
+            if (!c.allow.folders.some((x) => x.toLowerCase() === f.toLowerCase())) c.allow.folders.push(f);
+            added.push(`folder "${f}"`);
+          }
+        });
+        return `Allowed: ${added.join("; ")}. Saved in ${store2.configPath}.`;
       });
-      return `Allowed: ${added.join("; ")}. Saved in ${store2.configPath}.`;
-    })
+      return pending ?? result;
+    }
   );
   server.registerTool(
     "disallow_chats",
@@ -91970,28 +92253,45 @@ function registerWriteTools(server, svc) {
       }),
       annotations: { title: "Leave groups and channels", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true }
     },
-    async (args) => run(async () => {
-      const left = [];
-      const skipped = [];
-      for (const ref of args.chats) {
-        let chat;
-        try {
-          chat = await svc.resolveAny(ref);
-        } catch (err) {
-          skipped.push(`${ref} (${err instanceof Error ? err.message.split("\n")[0] : String(err)})`);
-          continue;
+    async (args, ctx) => {
+      let pending;
+      const result = await run(async () => {
+        const toLeave = [];
+        const skipped = [];
+        for (const ref of args.chats) {
+          try {
+            const chat = await svc.resolveAny(ref);
+            if (chat.role === "creator") skipped.push(`${chat.title} (you created it; delete or transfer it in Telegram instead)`);
+            else if (!["group", "supergroup", "channel"].includes(chat.kind)) skipped.push(`${chat.title} (only groups and channels can be left this way)`);
+            else if (!toLeave.some((c) => c.id === chat.id)) toLeave.push(chat);
+          } catch (err) {
+            skipped.push(`${ref} (${err instanceof Error ? err.message.split("\n")[0] : String(err)})`);
+          }
         }
-        try {
-          await svc.leave(chat);
-          left.push(chat.title);
-        } catch (err) {
-          skipped.push(`${chat.title} (${err instanceof Error ? err.message : String(err)})`);
+        const left = [];
+        if (toLeave.length) {
+          const list = toLeave.map((c) => c.title).join(", ");
+          const answer = await askUser(server, ctx, "leave", `Leave ${toLeave.length} Telegram chat${toLeave.length === 1 ? "" : "s"}: ${list}?`);
+          if ("pending" in answer) {
+            pending = answer.pending;
+            return "";
+          }
+          if (!answer.ok) return `Nothing was left: ${answer.reason}.`;
+          for (const chat of toLeave) {
+            try {
+              await svc.leave(chat);
+              left.push(chat.title);
+            } catch (err) {
+              skipped.push(`${chat.title} (${err instanceof Error ? err.message : String(err)})`);
+            }
+          }
         }
-      }
-      const out = [`Left ${left.length}: ${left.join(", ") || "none"}.`];
-      if (skipped.length) out.push(`Not left ${skipped.length}: ${skipped.join("; ")}.`);
-      return out.join("\n");
-    })
+        const out = [`Left ${left.length}: ${left.join(", ") || "none"}.`];
+        if (skipped.length) out.push(`Not left ${skipped.length}: ${skipped.join("; ")}.`);
+        return out.join("\n");
+      });
+      return pending ?? result;
+    }
   );
   server.registerTool(
     "remove_from_folder",
@@ -92020,6 +92320,7 @@ Usage: ${cliCommand("<command>")}
 
 Setup
   login                    Log in to Telegram (api_id/api_hash from https://my.telegram.org, phone, code)
+  consent [--revoke]       Read and accept (or withdraw) the notice about sharing data with your AI assistant
   logout                   End this login in Telegram and delete the saved session
   status                   Who is logged in and which chats Claude may read
 
@@ -92062,12 +92363,43 @@ function requireTty(what) {
     throw new UserFacingError(`${what} needs an interactive terminal. Open a terminal and run: ${cliCommand(what)}`);
   }
 }
+async function askConsent() {
+  console.log(`${consentText()}
+`);
+  const answer = (await ask('Type "yes" to agree: ')).toLowerCase();
+  if (answer !== "yes" && answer !== "y") return false;
+  store.update((c) => {
+    c.consent = { version: CONSENT_VERSION, accepted_at: (/* @__PURE__ */ new Date()).toISOString() };
+  });
+  console.log("Thanks, your agreement is saved.\n");
+  return true;
+}
+async function consent(args) {
+  if (args.includes("--revoke")) {
+    store.update((c) => {
+      c.consent = void 0;
+    });
+    console.log("Withdrawn. tg-digest now shares nothing with your AI assistant. Restart Claude or reconnect tg-digest (/mcp) to apply.");
+    console.log(`To also end the Telegram login, run: ${cliCommand("logout")}`);
+    return;
+  }
+  requireTty("consent");
+  const cfg = store.loadStored();
+  if (hasConsent(cfg)) console.log(`(You agreed on ${cfg.consent.accepted_at.slice(0, 10)}. Here is the notice again.)
+`);
+  if (!await askConsent()) console.log("Not agreed. tg-digest won't share anything with your AI assistant.");
+}
 async function login(force) {
   requireTty("login");
+  if (!hasConsent(store.loadStored())) {
+    if (!await askConsent()) {
+      throw new UserFacingError("Not logged in: tg-digest only works with your agreement to share the data described above with your AI assistant.");
+    }
+  }
   const stored = store.loadStored();
   let cfg = store.load();
   if (store.loadSession() && !force) {
-    const svc = new TelegramService(store);
+    const svc = new TelegramService(store, void 0, { requireConsent: false });
     try {
       const me = await svc.me();
       console.log(`Already logged in as ${me.firstName ?? ""} ${me.lastName ?? ""}`.trim() + (me.username ? ` (@${me.username})` : "") + ".");
@@ -92176,7 +92508,10 @@ async function status(svc) {
   if (missing.length) {
     console.log(`          Folder${missing.length > 1 ? "s" : ""} not found in Telegram: ${missing.map((m) => `"${m}"`).join(", ")}`);
   }
-  console.log(`Writes:   ${cfg.write_tools ? "on (mark read, archive, mute, folders)" : "off"}`);
+  console.log(`Writes:   ${cfg.write_tools ? "on (mark read, archive, mute, folders, leave chats)" : "off"}`);
+  console.log(
+    `Consent:  ${hasConsent(cfg) ? `given on ${cfg.consent.accepted_at.slice(0, 10)}` : `not given, so Claude can't read anything yet. Run: ${cliCommand("consent")}`}`
+  );
 }
 function describeAllowList(allow2) {
   const parts = [];
@@ -92334,7 +92669,7 @@ async function main(argv) {
     console.log(VERSION2);
     return 0;
   }
-  const svc = new TelegramService(store);
+  const svc = new TelegramService(store, void 0, { requireConsent: false });
   try {
     switch (cmd) {
       case "login":
@@ -92342,6 +92677,9 @@ async function main(argv) {
         break;
       case "logout":
         await logout();
+        break;
+      case "consent":
+        await consent(args);
         break;
       case "status":
         await status(svc);

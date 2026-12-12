@@ -20,6 +20,39 @@ export interface Config {
   write_tools: boolean;
   /** Upper bound for the text one tool call returns. */
   max_output_chars: number;
+  /**
+   * The account owner's agreement that Telegram data may be sent to the AI assistant tg-digest is used with.
+   * Recorded by `login` or `consent`; without it the MCP server shares nothing.
+   */
+  consent?: { version: number; accepted_at: string };
+}
+
+/** Bump when the disclosure changes materially, so everyone is asked again. */
+export const CONSENT_VERSION = 1;
+
+export function hasConsent(cfg: Config): boolean {
+  return Boolean(cfg.consent && cfg.consent.version >= CONSENT_VERSION);
+}
+
+export function consentText(): string {
+  return `tg-digest connects your Telegram account to the AI assistant you use it with
+(Claude by Anthropic, or another app that supports MCP).
+
+When you ask the assistant about Telegram, tg-digest sends it:
+  • the names, types and unread counts of your chats,
+  • the text of messages in the chats you allowed, including what other people wrote,
+  • chat descriptions and member counts when you review chats.
+
+The assistant's provider processes this under its own terms and privacy policy
+(for Claude: https://www.anthropic.com/legal/privacy). tg-digest has no server of its
+own: it sends nothing anywhere else and stores nothing except your settings and
+login on this computer.
+
+Telegram's API terms restrict using Telegram data to train or deploy AI models.
+tg-digest trains nothing. Using it within Telegram's terms and the law, including
+for other people's messages in your chats, is your responsibility.
+
+You can withdraw this at any time with: tg-digest consent --revoke`;
 }
 
 export const DEFAULT_FOLDER = "Digest";
@@ -59,7 +92,15 @@ function normalize(raw: unknown): Config {
     write_tools: r.write_tools === true,
     max_output_chars:
       typeof r.max_output_chars === "number" && r.max_output_chars >= 2_000 ? Math.floor(r.max_output_chars) : base.max_output_chars,
+    consent: normalizeConsent(r.consent),
   };
+}
+
+function normalizeConsent(v: unknown): Config["consent"] {
+  if (!v || typeof v !== "object") return undefined;
+  const c = v as Record<string, unknown>;
+  if (typeof c.version !== "number" || typeof c.accepted_at !== "string") return undefined;
+  return { version: c.version, accepted_at: c.accepted_at };
 }
 
 /** Reads and writes config.json and session.txt, keeping both private to the current user. */

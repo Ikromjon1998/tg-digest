@@ -12,23 +12,53 @@ import { FakeClient, NOW } from "./fake-client.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-async function setup(opts: { config?: Partial<Config>; loggedIn?: boolean; client?: () => unknown } = {}) {
+async function setup(
+  opts: {
+    config?: Partial<Config>;
+    loggedIn?: boolean;
+    client?: () => unknown;
+    consent?: boolean;
+    /** How the person answers confirmation prompts; leave out for a client that can't show them. */
+    elicit?: (message: string) => { action: "accept" | "decline" | "cancel"; content?: Record<string, string | number | boolean | string[]> };
+    /** Force a protocol version, e.g. the 2025 one Claude Code uses today. */
+    protocol?: string;
+  } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "tgd-test-"));
   const store = new ConfigStore({ TG_DIGEST_HOME: dir });
-  store.save({ ...defaultConfig(), api_id: 12345, api_hash: "a".repeat(32), ...opts.config });
+  store.save({
+    ...defaultConfig(),
+    api_id: 12345,
+    api_hash: "a".repeat(32),
+    consent: opts.consent === false ? undefined : { version: 1, accepted_at: "2026-12-12T10:00:00.000Z" },
+    ...opts.config,
+  });
   if (opts.loggedIn !== false) store.saveSession("fake-session");
   const fake = new FakeClient();
   const svc = new TelegramService(store, () => (opts.client ? opts.client() : fake) as TelegramClient, { connectTimeoutMs: 300, callTimeoutMs: 300 });
   const server = createMcpServer(svc, store);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
-  const client = new Client({ name: "test", version: "1.0.0" });
+  const prompts: string[] = [];
+  const client = new Client(
+    { name: "test", version: "1.0.0" },
+    {
+      ...(opts.elicit ? { capabilities: { elicitation: { form: {} } } } : {}),
+      ...(opts.protocol ? { supportedProtocolVersions: [opts.protocol] } : {}),
+    },
+  );
+  if (opts.elicit) {
+    client.setRequestHandler("elicitation/create", async (request: any) => {
+      prompts.push(request.params.message);
+      return opts.elicit!(request.params.message);
+    });
+  }
   await client.connect(clientTransport);
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const r: any = await client.callTool({ name, arguments: args });
     return { text: (r.content as any[]).map((c) => c.text).join("\n"), isError: Boolean(r.isError) };
   };
-  return { client, call, fake, store, svc };
+  return { client, call, fake, store, svc, prompts, era: client.getProtocolEra() };
 }
 
 beforeEach(() => {
@@ -348,4 +378,75 @@ describe("rate limits during review", () => {
     expect(r.isError).toBe(false);
     expect(r.text).toMatch(/slow down for 120 seconds\. Stopped after 1 chat: continue in a few minutes with offset 1 \(same sort and types\)/);
   });
+});
+
+describe("consent", () => {
+  it("shares nothing until the owner has agreed", async () => {
+    const { call, fake } = await setup({ consent: false });
+    const r = await call("list_chats");
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/shares nothing with the AI assistant until the account owner agrees/);
+    expect(r.text).toMatch(/consent/);
+    expect(fake.connected).toBe(false);
+  });
+
+  it("asks again when the notice has a newer version", async () => {
+    const { call } = await setup({ config: { consent: { version: 0, accepted_at: "2026-01-01T00:00:00Z" } } });
+    expect((await call("get_unread")).isError).toBe(true);
+  });
+});
+
+describe("direct confirmation (MCP elicitation)", () => {
+  it("leaves chats only after the person confirms the exact list", async () => {
+    const { call, fake, prompts } = await setup({ config: { write_tools: true }, elicit: () => ({ action: "accept", content: { confirm: true } }) });
+    const r = await call("leave_chats", { chats: ["Crypto Signals VIP", "Family", "My Project"] });
+    expect(prompts).toEqual(["Leave 2 Telegram chats: Crypto Signals VIP, Family?"]);
+    expect(r.text).toMatch(/^Left 2: Crypto Signals VIP, Family\./);
+    expect(r.text).toMatch(/My Project \(you created it/);
+    expect(fake.calls.some((c) => c.method === "channels.LeaveChannel")).toBe(true);
+  });
+
+  it("leaves nothing when the person declines", async () => {
+    const { call, fake } = await setup({ config: { write_tools: true }, elicit: () => ({ action: "decline" }) });
+    const r = await call("leave_chats", { chats: ["Crypto Signals VIP"] });
+    expect(r.text).toMatch(/^Nothing was left: you chose Decline\./);
+    expect(fake.calls.some((c) => c.method === "channels.LeaveChannel")).toBe(false);
+  });
+
+  it("leaves nothing when the box isn't ticked", async () => {
+    const { call, fake } = await setup({ config: { write_tools: true }, elicit: () => ({ action: "accept", content: { confirm: false } }) });
+    const r = await call("leave_chats", { chats: ["Crypto Signals VIP"] });
+    expect(r.text).toMatch(/^Nothing was left/);
+    expect(fake.calls.some((c) => c.method === "channels.LeaveChannel")).toBe(false);
+  });
+
+  it("asks before widening the allow list, and keeps the config unchanged on decline", async () => {
+    const { call, store, prompts } = await setup({ elicit: () => ({ action: "decline" }) });
+    const r = await call("allow_chats", { chats: ["Family"] });
+    expect(prompts).toEqual(['Let Claude read the messages in "Family"?']);
+    expect(r.text).toMatch(/^Nothing was allowed: you chose Decline\./);
+    expect(JSON.parse(readFileSync(store.configPath, "utf8")).allow.chats).toEqual([]);
+  });
+
+  it("does not ask when nothing would be left", async () => {
+    const { call, prompts } = await setup({ config: { write_tools: true }, elicit: () => ({ action: "accept", content: { confirm: true } }) });
+    const r = await call("leave_chats", { chats: ["My Project", "Akmal"] });
+    expect(prompts).toEqual([]);
+    expect(r.text).toMatch(/^Left 0: none\./);
+  });
+});
+
+describe("confirmation works on both protocol generations", () => {
+  for (const protocol of ["2025-06-18", "2025-11-25", undefined]) {
+    it(`asks and respects the answer (${protocol ?? "newest"})`, async () => {
+      const yes = await setup({ protocol, config: { write_tools: true }, elicit: () => ({ action: "accept", content: { confirm: true } }) });
+      const left = await yes.call("leave_chats", { chats: ["Crypto Signals VIP"] });
+      expect(yes.prompts).toHaveLength(1);
+      expect(left.text).toMatch(/^Left 1: Crypto Signals VIP\./);
+
+      const no = await setup({ protocol, config: { write_tools: true }, elicit: () => ({ action: "decline" }) });
+      expect((await no.call("leave_chats", { chats: ["Crypto Signals VIP"] })).text).toMatch(/^Nothing was left/);
+      expect(no.fake.calls.some((c) => c.method === "channels.LeaveChannel")).toBe(false);
+    });
+  }
 });

@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { type ChatInfo, checkAccess, chatMatchesRef, describeChat, foldersOf, idsFromRef, resolveChat, usernameFromRef } from "./access.js";
-import { ConfigStore, DEFAULT_FOLDER } from "./config.js";
+import { CONSENT_VERSION, ConfigStore, DEFAULT_FOLDER, consentText, hasConsent } from "./config.js";
 import {
   CONNECT_TIMEOUT_MS,
   TelegramService,
@@ -25,6 +25,7 @@ Usage: ${cliCommand("<command>")}
 
 Setup
   login                    Log in to Telegram (api_id/api_hash from https://my.telegram.org, phone, code)
+  consent [--revoke]       Read and accept (or withdraw) the notice about sharing data with your AI assistant
   logout                   End this login in Telegram and delete the saved session
   status                   Who is logged in and which chats Claude may read
 
@@ -70,12 +71,44 @@ function requireTty(what: string): void {
   }
 }
 
+/** Shows the data notice and records the owner's agreement. Returns false if they don't agree. */
+async function askConsent(): Promise<boolean> {
+  console.log(`${consentText()}\n`);
+  const answer = (await ask('Type "yes" to agree: ')).toLowerCase();
+  if (answer !== "yes" && answer !== "y") return false;
+  store.update((c) => {
+    c.consent = { version: CONSENT_VERSION, accepted_at: new Date().toISOString() };
+  });
+  console.log("Thanks, your agreement is saved.\n");
+  return true;
+}
+
+async function consent(args: string[]): Promise<void> {
+  if (args.includes("--revoke")) {
+    store.update((c) => {
+      c.consent = undefined;
+    });
+    console.log("Withdrawn. tg-digest now shares nothing with your AI assistant. Restart Claude or reconnect tg-digest (/mcp) to apply.");
+    console.log(`To also end the Telegram login, run: ${cliCommand("logout")}`);
+    return;
+  }
+  requireTty("consent");
+  const cfg = store.loadStored();
+  if (hasConsent(cfg)) console.log(`(You agreed on ${cfg.consent!.accepted_at.slice(0, 10)}. Here is the notice again.)\n`);
+  if (!(await askConsent())) console.log("Not agreed. tg-digest won't share anything with your AI assistant.");
+}
+
 async function login(force: boolean): Promise<void> {
   requireTty("login");
+  if (!hasConsent(store.loadStored())) {
+    if (!(await askConsent())) {
+      throw new UserFacingError("Not logged in: tg-digest only works with your agreement to share the data described above with your AI assistant.");
+    }
+  }
   const stored = store.loadStored();
   let cfg = store.load();
   if (store.loadSession() && !force) {
-    const svc = new TelegramService(store);
+    const svc = new TelegramService(store, undefined, { requireConsent: false });
     try {
       const me = await svc.me();
       console.log(`Already logged in as ${me.firstName ?? ""} ${me.lastName ?? ""}`.trim() + (me.username ? ` (@${me.username})` : "") + ".");
@@ -187,7 +220,10 @@ async function status(svc: TelegramService): Promise<void> {
   if (missing.length) {
     console.log(`          Folder${missing.length > 1 ? "s" : ""} not found in Telegram: ${missing.map((m) => `"${m}"`).join(", ")}`);
   }
-  console.log(`Writes:   ${cfg.write_tools ? "on (mark read, archive, mute, folders)" : "off"}`);
+  console.log(`Writes:   ${cfg.write_tools ? "on (mark read, archive, mute, folders, leave chats)" : "off"}`);
+  console.log(
+    `Consent:  ${hasConsent(cfg) ? `given on ${cfg.consent!.accepted_at.slice(0, 10)}` : `not given, so Claude can't read anything yet. Run: ${cliCommand("consent")}`}`,
+  );
 }
 
 function describeAllowList(allow: { folders: string[]; chats: string[] }): string {
@@ -352,7 +388,8 @@ export async function main(argv: string[]): Promise<number> {
     console.log(VERSION);
     return 0;
   }
-  const svc = new TelegramService(store);
+  // The CLI shows data only on this computer, so it doesn't need the AI-sharing consent.
+  const svc = new TelegramService(store, undefined, { requireConsent: false });
   try {
     switch (cmd) {
       case "login":
@@ -360,6 +397,9 @@ export async function main(argv: string[]): Promise<number> {
         break;
       case "logout":
         await logout();
+        break;
+      case "consent":
+        await consent(args);
         break;
       case "status":
         await status(svc);

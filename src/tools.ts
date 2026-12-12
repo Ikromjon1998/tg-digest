@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/server";
+import { McpServer, acceptedContent, inputRequired } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type ChatInfo, chatMatchesRef, checkAccess, describeChat, foldersOf } from "./access.js";
 import { DEFAULT_FOLDER } from "./config.js";
@@ -19,6 +19,41 @@ async function run(fn: () => Promise<string>): Promise<ToolResult> {
   } catch (err) {
     if (err instanceof UserFacingError) return fail(err.message);
     return fail(`Error: ${friendlyError(err)}`);
+  }
+}
+
+const confirmSchema = z.object({ confirm: z.boolean().describe("Confirm") });
+
+type Confirmation = { ok: true; asked: boolean } | { ok: false; reason: string } | { pending: ReturnType<typeof inputRequired> };
+
+/**
+ * Asks the person directly (MCP elicitation), outside the model's control, before a risky action.
+ * - The client can't show such prompts: allowed, because the client's own tool approval is the safeguard.
+ * - The prompt fails, is declined or cancelled: not allowed (fails closed).
+ * Works with 2025-era clients (push request) and 2026-07-28-era clients (input_required round trip).
+ */
+async function askUser(server: McpServer, ctx: unknown, key: string, message: string): Promise<Confirmation> {
+  const req = (ctx as { mcpReq?: { inputResponses?: Record<string, unknown>; elicitInput?: (p: unknown) => Promise<{ action: string; content?: Record<string, unknown> }> } })
+    ?.mcpReq;
+  const responses = req?.inputResponses;
+  if (responses && Object.prototype.hasOwnProperty.call(responses, key)) {
+    return acceptedContent(responses, key, confirmSchema)?.confirm === true ? { ok: true, asked: true } : { ok: false, reason: "you didn't confirm" };
+  }
+  if (!server.server.getClientCapabilities()?.elicitation || !req?.elicitInput) return { ok: true, asked: false };
+  try {
+    const res = await req.elicitInput({
+      mode: "form",
+      message,
+      requestedSchema: { type: "object", properties: { confirm: { type: "boolean", title: "Yes, go ahead" } }, required: ["confirm"] },
+    });
+    if (res.action === "accept" && res.content?.confirm === true) return { ok: true, asked: true };
+    return { ok: false, reason: res.action === "accept" ? "you didn't tick the box" : `you chose ${res.action === "decline" ? "Decline" : "Cancel"}` };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/2026-07-28|inputRequired|input_required|multi-round/i.test(msg)) {
+      return { pending: inputRequired({ inputRequests: { [key]: inputRequired.elicit({ message, requestedSchema: confirmSchema }) } }) };
+    }
+    return { ok: false, reason: `the confirmation prompt couldn't be shown (${msg})` };
   }
 }
 
@@ -525,8 +560,9 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore): McpSe
       }),
       annotations: { title: "Allow Claude to read chats", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async (args) =>
-      run(async () => {
+    async (args, ctx) => {
+      let pending: ReturnType<typeof inputRequired> | undefined;
+      const result = await run(async () => {
         if (!args.chats.length && !args.folders.length) throw new UserFacingError("Name at least one chat or folder.");
         const added: string[] = [];
         const resolved: ChatInfo[] = [];
@@ -537,6 +573,13 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore): McpSe
           const missing = folderNames.filter((f) => !existing.has(f.toLowerCase()));
           if (missing.length) throw new UserFacingError(`No Telegram folder named ${missing.map((m) => `"${m}"`).join(", ")}. list_folders shows the names.`);
         }
+        const what = [...resolved.map((c) => `"${c.title}"`), ...folderNames.map((f) => `every chat in the folder "${f}"`)].join(", ");
+        const answer = await askUser(server, ctx, "allow", `Let Claude read the messages in ${what}?`);
+        if ("pending" in answer) {
+          pending = answer.pending;
+          return "";
+        }
+        if (!answer.ok) return `Nothing was allowed: ${answer.reason}.`;
         store.update((c) => {
           for (const chat of resolved) {
             if (!c.allow.chats.includes(chat.id)) c.allow.chats.push(chat.id);
@@ -548,7 +591,9 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore): McpSe
           }
         });
         return `Allowed: ${added.join("; ")}. Saved in ${store.configPath}.`;
-      }),
+      });
+      return pending ?? result;
+    },
   );
 
   server.registerTool(
@@ -679,29 +724,45 @@ function registerWriteTools(server: McpServer, svc: TelegramService): void {
       }),
       annotations: { title: "Leave groups and channels", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
-    async (args) =>
-      run(async () => {
-        const left: string[] = [];
+    async (args, ctx) => {
+      let pending: ReturnType<typeof inputRequired> | undefined;
+      const result = await run(async () => {
+        const toLeave: ChatInfo[] = [];
         const skipped: string[] = [];
         for (const ref of args.chats) {
-          let chat: ChatInfo;
           try {
-            chat = await svc.resolveAny(ref);
+            const chat = await svc.resolveAny(ref);
+            if (chat.role === "creator") skipped.push(`${chat.title} (you created it; delete or transfer it in Telegram instead)`);
+            else if (!["group", "supergroup", "channel"].includes(chat.kind)) skipped.push(`${chat.title} (only groups and channels can be left this way)`);
+            else if (!toLeave.some((c) => c.id === chat.id)) toLeave.push(chat);
           } catch (err) {
             skipped.push(`${ref} (${err instanceof Error ? err.message.split("\n")[0] : String(err)})`);
-            continue;
           }
-          try {
-            await svc.leave(chat);
-            left.push(chat.title);
-          } catch (err) {
-            skipped.push(`${chat.title} (${err instanceof Error ? err.message : String(err)})`);
+        }
+        const left: string[] = [];
+        if (toLeave.length) {
+          const list = toLeave.map((c) => c.title).join(", ");
+          const answer = await askUser(server, ctx, "leave", `Leave ${toLeave.length} Telegram chat${toLeave.length === 1 ? "" : "s"}: ${list}?`);
+          if ("pending" in answer) {
+            pending = answer.pending;
+            return "";
+          }
+          if (!answer.ok) return `Nothing was left: ${answer.reason}.`;
+          for (const chat of toLeave) {
+            try {
+              await svc.leave(chat);
+              left.push(chat.title);
+            } catch (err) {
+              skipped.push(`${chat.title} (${err instanceof Error ? err.message : String(err)})`);
+            }
           }
         }
         const out = [`Left ${left.length}: ${left.join(", ") || "none"}.`];
         if (skipped.length) out.push(`Not left ${skipped.length}: ${skipped.join("; ")}.`);
         return out.join("\n");
-      }),
+      });
+      return pending ?? result;
+    },
   );
 
   server.registerTool(

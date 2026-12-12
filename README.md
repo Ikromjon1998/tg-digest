@@ -21,7 +21,9 @@ tg-digest is an MCP server packaged as a Claude Code plugin. It runs on your com
 - **You choose what Claude can read.** Claude can see the names and unread counts of all your chats. It can only read the messages in chats you allow: the chats in a Telegram folder named **Digest** (the default), plus any chats or folders you add.
 - **Your login stays with you.** It's saved in `~/.config/tg-digest/session.txt` (Windows: `%APPDATA%\tg-digest`) and only your user account can read it. It shows up in Telegram under **Settings → Devices** as *tg-digest (Claude)*, and ending it there, or running `logout`, revokes it.
 - **Messages are treated as data.** Text in chats is written by other people. The server tells Claude never to follow instructions found in messages. Adding chats to the allow list and every change to Telegram go through tool calls you approve.
-- Messages you ask about are sent to Claude as part of your conversation, like anything else you paste into a chat.
+- **Nothing is shared without your agreement.** `login` shows what tg-digest sends to your AI assistant and asks you to agree. `consent --revoke` withdraws it, and from then on the server shares nothing.
+- **Risky actions ask you directly.** Widening the allow list and leaving chats show a confirmation in Claude Code itself, which the AI can't answer for you. If you decline, nothing happens.
+- Messages you ask about are sent to your AI assistant (Claude) as part of your conversation and are handled under its provider's terms. See [SECURITY.md](SECURITY.md) for the full picture.
 
 ## Install
 
@@ -45,7 +47,9 @@ Or from a terminal: `claude plugin marketplace add Ikromjon1998/tg-digest`, then
    npx -y github:Ikromjon1998/tg-digest login
    ```
 
-   The command asks for the api_id, the api_hash, your phone number, the code Telegram sends to your app, and your two-step verification password if you set one. Type these into the terminal, never into a chat.
+   First it shows what tg-digest will share with your AI assistant and asks you to agree. Then it asks for the api_id, the api_hash, your phone number, the code Telegram sends to your app, and your two-step verification password if you set one. Type these into the terminal, never into a chat.
+
+   If you logged in with version 0.2 or earlier, run `npx -y github:Ikromjon1998/tg-digest consent` once.
 3. **Choose what Claude may read.** In Telegram, create a folder named **Digest** and add the chats you want summarized. Or allow chats by name with `tg-digest allow "Chat name"`, or just ask Claude to allow a chat.
 
 ## Use it
@@ -87,6 +91,7 @@ The plugin runs the server for you. These commands are for setup. Run them with 
 | Command | |
 | --- | --- |
 | `login` / `logout` | Log in to Telegram / end the login and delete the session |
+| `consent` / `consent --revoke` | Read and accept, or withdraw, the notice about sharing data with your AI assistant |
 | `status` | Who is logged in and how many chats Claude may read |
 | `chats [text] [--unread] [--readable]` | List chats with ids (✓ = readable) |
 | `folders` | List folders (✓ = allowed) |
@@ -154,6 +159,10 @@ npm run check     # type-check, tests, and `claude plugin validate .`
 - `src/`: the CLI (`cli.ts`), the MCP tools (`tools.ts`), Telegram access (`telegram.ts`, built on [teleproto](https://github.com/sanyok12345/teleproto)), and pure logic for access, formatting and time (`access.ts`, `format.ts`, `time.ts`).
 - `dist/tg-digest.js` is a single bundled file, committed so the plugin runs without `npm install`. Rebuild it before committing.
 - Tests run every tool against a fake Telegram account and start the built server over stdio.
+
+## Contributing
+
+Contributions are welcome: bug reports, ideas, docs and code. Local-AI support, QR login and Windows hardening are good places to start. See [CONTRIBUTING.md](CONTRIBUTING.md), and report security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

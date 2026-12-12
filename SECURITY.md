@@ -1,0 +1,44 @@
+# Security
+
+## Reporting a vulnerability
+
+Please don't open a public issue. Report it privately on GitHub: open the **Security** tab of this repository and choose **Report a vulnerability** (https://github.com/Ikromjon1998/tg-digest/security/advisories/new). If that button isn't there, open an issue that only asks for a private contact, with no details.
+
+## Where your data goes
+
+- **Local only.** tg-digest runs on your computer as an MCP server that talks to its client over stdio. It opens no network port, has no server of its own, and sends no analytics.
+- **Telegram.** It connects only to Telegram, over Telegram's encrypted protocol (MTProto), with your own api_id.
+- **Your AI assistant.** When the assistant calls a tool, tg-digest returns chat names, types and unread counts, the text of messages in chats you allowed, and chat descriptions and member counts during a review. Nothing is shared until the account owner agrees: `login` shows the notice and asks, `consent --revoke` withdraws it. The assistant's provider handles that data under its own terms (for Claude: https://www.anthropic.com/legal/privacy).
+- **On disk.** tg-digest stores only `config.json` (settings, api_id/api_hash, consent) and `session.txt` (the login) in `~/.config/tg-digest` (Windows: `%APPDATA%\tg-digest`). On macOS and Linux both files are readable only by your user (folder 0700, files 0600). On Windows they are protected by your user profile's permissions.
+- **Not stored by tg-digest, but kept elsewhere.** Messages are never saved by tg-digest. Your AI client may keep its own history, though: Claude Code saves session transcripts, tool results included, under `~/.claude`. The cleanup skill also writes `telegram-cleanup-report.md` in the folder where you run it.
+
+## The Telegram login
+
+`session.txt` works like a logged-in device: whoever has it can use your Telegram account.
+
+- Don't share or commit it, and don't run tg-digest on a computer other people use.
+- It appears in Telegram under **Settings → Devices** as *tg-digest (Claude)*. Terminate it there, or run `logout`, to revoke it.
+- Turn on two-step verification in Telegram.
+
+## Safeguards against misuse through the AI
+
+Messages are written by other people and can contain instructions meant for the AI (prompt injection). tg-digest is built so that following such instructions can do little harm:
+
+- The server tells the assistant to treat message text as data, and every message output repeats that.
+- It is read-only by default, and **no tool sends messages**.
+- Message text can only be read from allowed chats. Names and unread counts of all chats are visible.
+- **Widening the allow list** (`allow_chats`) and **leaving chats** (`leave_chats`) ask you directly, in your client's confirmation dialog (MCP elicitation), outside the model's control. If the dialog fails or you decline, nothing happens. Clients that can't show the dialog fall back to their own tool approval, so don't auto-approve these two tools there.
+- Tools that change Telegram (mark read, archive, mute, folders, leave) exist only after `write-tools on`.
+- Chats you created, personal chats and bots are never left.
+
+## Supply chain
+
+- `dist/tg-digest.js` bundles the source with its dependencies: [teleproto](https://github.com/sanyok12345/teleproto) for the Telegram protocol, the official MCP TypeScript SDK, and zod. Their licenses are in `dist/THIRD_PARTY_LICENSES.txt`.
+- CI rebuilds the bundle on every push and fails if it differs from the committed one.
+- `npm audit` reported no known vulnerabilities at the time of release.
+- For a fixed version, use a release tag, e.g. `npx -y github:Ikromjon1998/tg-digest#v0.3.0 login`.
+
+## Known limitations
+
+- Telegram's API terms (section 1.5) restrict using Telegram data to train or deploy AI models. tg-digest trains nothing and stores no messages, but the clause is broad. See the README.
+- The confirmation dialog is tested with 2025-revision MCP clients (what Claude Code uses today). The path for 2026-07-28-revision clients follows the MCP SDK's documented flow but hasn't been tested with a real client yet. It refuses rather than acts if anything goes wrong.

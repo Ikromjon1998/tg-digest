@@ -14,7 +14,7 @@ import {
   resolveChat,
 } from "./access.js";
 import type { Config, ConfigStore } from "./config.js";
-import { DEFAULT_FOLDER } from "./config.js";
+import { DEFAULT_FOLDER, hasConsent } from "./config.js";
 import { type SimpleMsg, type SponsoredInfo, displayName, normalizeMessage } from "./format.js";
 import { VERSION } from "./version.js";
 
@@ -219,14 +219,17 @@ export class TelegramService {
 
   private readonly connectTimeoutMs: number;
   private readonly callTimeoutMs: number;
+  private readonly requireConsent: boolean;
 
   constructor(
     private readonly store: ConfigStore,
     private readonly makeClient: ClientFactory = createTelegramClient,
-    opts: { connectTimeoutMs?: number; callTimeoutMs?: number } = {},
+    opts: { connectTimeoutMs?: number; callTimeoutMs?: number; requireConsent?: boolean } = {},
   ) {
     this.connectTimeoutMs = opts.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
     this.callTimeoutMs = opts.callTimeoutMs ?? CALL_TIMEOUT_MS;
+    // The MCP server shares data with an AI assistant, so it needs consent; the local CLI does not.
+    this.requireConsent = opts.requireConsent ?? true;
   }
 
   config(): Config {
@@ -249,6 +252,11 @@ export class TelegramService {
     if (!cfg.api_id || !cfg.api_hash || !session) {
       throw new UserFacingError(
         `tg-digest is not logged in to Telegram yet. Log in once in a terminal (it asks for the api_id and api_hash from https://my.telegram.org, then your phone number and a login code): ${loginCommand()}`,
+      );
+    }
+    if (this.requireConsent && !hasConsent(cfg)) {
+      throw new UserFacingError(
+        `tg-digest shares nothing with the AI assistant until the account owner agrees to it. They have to read and accept the data notice once in a terminal: ${cliCommand("consent")}`,
       );
     }
     let client: TelegramClient;

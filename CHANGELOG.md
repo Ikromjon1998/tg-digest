@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- **Consent.** The MCP server shares nothing until the account owner has read and accepted a notice about what is sent to the AI assistant. `login` asks for it; `consent` and `consent --revoke` manage it. If you logged in with an earlier version, run `consent` once.
+- **Direct confirmation.** `allow_chats` and `leave_chats` ask the person through the client's confirmation dialog (MCP elicitation) and do nothing if it is declined or fails. Clients without the dialog fall back to their own tool approval.
+- `leave_chats` checks every chat first and asks once for the whole list.
+- Added `SECURITY.md` (data flow, threat model, reporting) and `CONTRIBUTING.md`.
+
 ## 0.2.0
 
 - `review_chats`: review every group and channel for a cleanup (description, members, unread backlog, last activity, your role, scam/fake labels, how many messages you wrote there, recent posts). Pages through large accounts and stops cleanly when Telegram rate-limits.

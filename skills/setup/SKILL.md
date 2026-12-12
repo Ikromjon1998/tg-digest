@@ -26,8 +26,10 @@ Login is interactive, so the user runs it, not you. Never ask for the login code
    node "${CLAUDE_PLUGIN_ROOT}/dist/tg-digest.js" login
    ```
 
-   It asks for the api_id, api_hash, phone number, the code Telegram sends, and the two-step verification password if they set one.
+   It first shows what tg-digest shares with the AI assistant and asks them to agree, then asks for the api_id, api_hash, phone number, the code Telegram sends, and the two-step verification password if they set one.
 3. The login shows up in Telegram → Settings → Devices as "tg-digest (Claude)". Ending it there, or running `logout`, revokes access.
+
+If tg-digest says it shares nothing until the account owner agrees, the user runs `consent` in a terminal: it shows what is shared with the AI assistant and asks them to type "yes". Never answer it for them. `consent --revoke` withdraws it.
 
 ## 3. Choose what Claude may read
 
