@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "tg-digest",
+  "version": "0.6.0",
+  "description": "Unofficial Telegram reader: digests, search and cleanup of the chats you allow, with your own Telegram account. Provided as is; not affiliated with Telegram, Anthropic, OpenAI or Google.",
+  "author": {
+    "name": "Ikromjon Ochilov",
+    "url": "https://github.com/Ikromjon1998"
+  },
+  "homepage": "https://github.com/Ikromjon1998/tg-digest",
+  "repository": "https://github.com/Ikromjon1998/tg-digest",
+  "license": "MIT",
+  "keywords": [
+    "telegram",
+    "mcp",
+    "digest",
+    "unofficial"
+  ]
+}

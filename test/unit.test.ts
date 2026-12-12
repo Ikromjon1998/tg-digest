@@ -273,8 +273,12 @@ describe("manifests", () => {
     const pkg = read("package.json");
     const plugin = read(".claude-plugin/plugin.json");
     const gemini = read("gemini-extension.json");
+    const portable = read("plugin.json");
     expect(plugin.version).toBe(pkg.version);
     expect(gemini.version).toBe(pkg.version);
+    expect(portable.version).toBe(pkg.version);
+    expect(read("mcp.json").mcpServers["tg-digest"]).toEqual({ type: "stdio", command: "node", args: ["./dist/tg-digest.js", "serve"], cwd: "${PLUGIN_ROOT}" });
+    expect(read(".mcp.json").mcpServers["tg-digest"].args[0]).toBe("${CLAUDE_PLUGIN_ROOT}/dist/tg-digest.js");
     expect(gemini.mcpServers["tg-digest"]).toEqual({ command: "node", args: ["${extensionPath}/dist/tg-digest.js", "serve"], cwd: "${extensionPath}" });
     expect(existsSync(join(__dirname, "..", gemini.contextFileName))).toBe(true);
   });

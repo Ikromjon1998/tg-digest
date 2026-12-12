@@ -4,7 +4,22 @@ Ask Claude *"what did I miss on Telegram today?"* and get a digest of the chats,
 
 > **Unofficial. Use at your own risk.** tg-digest uses the Telegram API and is part of the Telegram ecosystem, but it is not made by or affiliated with Telegram or Anthropic. It is free software provided as is, without warranty, and you are responsible for using it within Telegram's terms and the law. Please read the [disclaimer](DISCLAIMER.md) before you start.
 
-tg-digest is an MCP server packaged as a Claude Code plugin. It runs on your computer and talks to Telegram directly, the way the official apps do, with your own API key. It also works in the ChatGPT desktop app and Codex, in Gemini CLI, and in apps that run local models: see [Other AI apps](#other-ai-apps-chatgpt-gemini-local-models).
+tg-digest is an MCP server packaged as a plugin for Claude Code, Codex and Gemini CLI. It runs on your computer and talks to Telegram directly, the way the official apps do, with your own API key. It also works in Claude Desktop, the ChatGPT desktop app and apps that run local models: see [Other AI apps](#other-ai-apps-chatgpt-gemini-local-models).
+
+## Quick start
+
+1. **Install it in your AI app.**
+
+   | App | Install |
+   | --- | --- |
+   | Claude Code | `claude plugin marketplace add Ikromjon1998/tg-digest`, then `claude plugin install tg-digest@ikromjon1998` |
+   | Codex CLI | `codex plugin marketplace add Ikromjon1998/tg-digest`, then `codex plugin add tg-digest@ikromjon1998` |
+   | Gemini CLI | `gemini extensions install https://github.com/Ikromjon1998/tg-digest` |
+   | Claude Desktop, ChatGPT desktop app, LM Studio | See [Other AI apps](#other-ai-apps-chatgpt-gemini-local-models) |
+
+2. **Log in once** in a terminal: `npx -y github:Ikromjon1998/tg-digest login`. You need an api_id and api_hash from [my.telegram.org](https://my.telegram.org); [Log in](#log-in-once) explains how.
+3. **Choose what Claude may read:** in Telegram, put the chats you want summarized into a folder named **Digest**.
+4. **Restart your AI app** and ask: *"What did I miss on Telegram today?"*
 
 ## What it does
 
@@ -170,7 +185,7 @@ tg-digest is a standard MCP server that runs on your computer, so it works in an
 | --- | --- | --- |
 | Claude Code | Yes | The plugin (see [Install](#install)) |
 | Claude Desktop | Yes | `claude_desktop_config.json`, below |
-| ChatGPT desktop app, Codex CLI and IDE extension | Yes | One command, or Settings → MCP servers, below |
+| Codex CLI, ChatGPT desktop app, Codex IDE extension | Yes | The plugin, one command, or Settings → MCP servers, below |
 | Gemini CLI | Yes | Extension, below. The skills work there too |
 | LM Studio and other apps for local models | Yes | `mcp.json`, below |
 | ChatGPT and Gemini on the web or phone | No | They only connect to MCP servers on the internet, and tg-digest deliberately runs only on your computer |
@@ -187,13 +202,14 @@ Keep tool approval on in every app for `allow_chats`, `leave_chats` and `send_di
 }
 ```
 
-**ChatGPT desktop app and Codex (OpenAI).** In a terminal:
+**Codex and the ChatGPT desktop app (OpenAI).** The plugin brings the server and the skills:
 
 ```
-codex mcp add tg-digest -- npx -y github:Ikromjon1998/tg-digest serve
+codex plugin marketplace add Ikromjon1998/tg-digest
+codex plugin add tg-digest@ikromjon1998
 ```
 
-Or in the ChatGPT desktop app: Settings → MCP servers → Add server, choose STDIO, with the command `npx` and the arguments `-y github:Ikromjon1998/tg-digest serve`. Both write the same `~/.codex/config.toml`. To run the read-only tools without asking and ask before everything else, add one line to the server's entry there:
+To add only the server, run `codex mcp add tg-digest -- npx -y github:Ikromjon1998/tg-digest serve`, or in the ChatGPT desktop app open Settings → MCP servers → Add server and choose STDIO, with the command `npx` and the arguments `-y github:Ikromjon1998/tg-digest serve`. Both write the same `~/.codex/config.toml`. To run the read-only tools without asking and ask before everything else, add one line to the server's entry there:
 
 ```toml
 [mcp_servers.tg-digest]
@@ -244,9 +260,10 @@ npm test          # builds dist/ and runs the tests (no Telegram account needed)
 npm run check     # type-check, tests, and `claude plugin validate .`
 ```
 
-- `src/`: the CLI (`cli.ts`), the MCP tools (`tools.ts`), Telegram access (`telegram.ts`, built on [teleproto](https://github.com/sanyok12345/teleproto)), and pure logic for access, formatting and time (`access.ts`, `format.ts`, `time.ts`).
+- `src/`: the CLI (`cli.ts`), the MCP tools (`tools.ts`), Telegram access (`telegram.ts`, built on [teleproto](https://github.com/sanyok12345/teleproto)), and pure logic for access, formatting, time and delivery (`access.ts`, `format.ts`, `time.ts`, `deliver.ts`).
 - `dist/tg-digest.js` is a single bundled file, committed so the plugin runs without `npm install`. Rebuild it before committing.
 - Tests run every tool against a fake Telegram account and start the built server over stdio.
+- [AGENTS.md](AGENTS.md) describes the layout, commands and rules for AI coding agents (Codex, Claude Code, Gemini CLI) and people alike.
 
 ## Contributing
 

@@ -57,7 +57,7 @@ git push --force-with-lease
 
 ## Code written with AI tools
 
-Welcome, under the same rules as any other code: you are responsible for what you submit. Read and test it, make sure it doesn't copy code under an incompatible license, and only sign off what you can stand behind.
+Welcome, under the same rules as any other code: you are responsible for what you submit. Codex, Claude Code and Gemini CLI pick up [AGENTS.md](AGENTS.md) in this repository, which explains the layout, the commands and the rules that must not break. Read and test it, make sure it doesn't copy code under an incompatible license, and only sign off what you can stand behind.
 
 ## Privacy
 

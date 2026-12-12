@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- **Codex plugin.** `codex plugin marketplace add Ikromjon1998/tg-digest`, then `codex plugin add tg-digest@ikromjon1998`: the server and the skills, in the portable Agent Plugins format (`plugin.json`, `mcp.json`).
+- **Quick start** at the top of the README, with one install line each for Claude Code, Codex and Gemini CLI.
+- **AGENTS.md** for AI coding agents and contributors: layout, commands, the rules that must not break, and recipes. Codex and Claude Code (2.1.277 or later) read it natively, and Gemini CLI through `.gemini/settings.json`.
+- DISCLAIMER.md: a contact for Telegram or other rights holders.
+
 ## 0.5.2
 
 - Fewer permission prompts: the digest skill reads all allowed chats with one `get_unread` call instead of one call per chat.

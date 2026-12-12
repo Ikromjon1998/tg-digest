@@ -91154,7 +91154,7 @@ function timeZoneNote() {
 }
 
 // src/version.ts
-var VERSION2 = true ? "0.5.2" : "0.0.0-dev";
+var VERSION2 = true ? "0.6.0" : "0.0.0-dev";
 
 // src/telegram.ts
 var UserFacingError = class extends Error {

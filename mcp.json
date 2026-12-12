@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "tg-digest": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["./dist/tg-digest.js", "serve"],
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}

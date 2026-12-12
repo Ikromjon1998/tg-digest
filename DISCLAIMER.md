@@ -33,6 +33,10 @@ By using tg-digest you accept that you are responsible for:
 
 tg-digest is maintained in spare time. There is no promise of support, fixes, updates or response times, and the project can change or stop at any time. Bug reports are welcome. If you need a feature or a fix, the fastest way to get it is to build it and open a pull request: see [CONTRIBUTING.md](CONTRIBUTING.md). Please report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
+## Concerns
+
+If you represent Telegram or another rights holder and believe tg-digest breaks your terms or rights, please open an issue or write to ikromjon98.98@icloud.com. You'll get an answer, and problems will be fixed promptly.
+
 ## Not legal advice
 
 This page explains how tg-digest works and what you are responsible for. It is not legal advice. If you are unsure whether your use is allowed, ask a lawyer.
