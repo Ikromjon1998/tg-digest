@@ -1,7 +1,7 @@
 {
   "name": "tg-digest",
   "version": "0.6.0",
-  "description": "Unofficial, read-only Telegram reader for Claude (MCP server + Claude Code plugin): summarize the chats you allow, catch up on unread messages, optionally organize chats into folders. Uses the Telegram API with your own api_id.",
+  "description": "Unofficial Telegram reader for AI assistants (MCP server; plugin for Claude Code, Codex and Gemini CLI): digests of the chats you allow, search and cleanup. Uses the Telegram API with your own api_id. Not affiliated with Telegram.",
   "license": "MIT",
   "author": "Ikromjon Ochilov (https://github.com/Ikromjon1998)",
   "homepage": "https://github.com/Ikromjon1998/tg-digest#readme",
@@ -13,11 +13,15 @@
   "keywords": [
     "telegram",
     "mcp",
+    "mcp-server",
     "claude",
     "claude-code-plugin",
+    "codex-plugin",
+    "gemini-cli-extension",
     "digest",
     "summaries",
-    "mtproto"
+    "mtproto",
+    "unofficial"
   ],
   "bin": {
     "tg-digest": "dist/tg-digest.js"
@@ -25,8 +29,14 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "DISCLAIMER.md",
+    "SECURITY.md",
+    "CHANGELOG.md"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=18"
   },

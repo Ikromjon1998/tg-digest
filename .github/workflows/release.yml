@@ -1,0 +1,25 @@
+name: Release
+# Publishes the current main to npm with provenance, through npm trusted publishing (OIDC): no npm token is stored.
+# Set up once on npmjs.com: package tg-digest → Settings → Trusted publishing → GitHub Actions,
+# user Ikromjon1998, repository tg-digest, workflow release.yml.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@latest
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Committed bundle matches the source
+        run: git diff --exit-code -- dist/
+      - run: npm publish
