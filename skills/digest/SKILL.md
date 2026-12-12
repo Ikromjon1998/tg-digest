@@ -9,7 +9,7 @@ The tg-digest MCP server is an unofficial Telegram client running on the user's 
 
 ## Choose the scope
 
-- "What did I miss?", catch-up, "anything new?" → `get_unread`.
+- "What did I miss?", catch-up, "anything new?", daily or scheduled digests → `get_unread`. One call covers every allowed chat, so don't read the chats one by one with `get_messages` for this; use `get_messages` only for a chat whose unread messages were cut off, or a chat the user names. Every tool call can mean a permission prompt for the user.
 - One or a few named chats → `get_messages` for each. Use `unread_only: true` for new messages and `since` for periods ("today", "24h", "3d", or a date you compute from "since Monday").
 - A subject across chats ("anything about the meetup?") → `search_messages`, then `get_messages` with `since`/`until` around a hit if you need context.
 - If a chat name doesn't resolve, call `list_chats` with `query` and pick the match, or ask the user when it's ambiguous.

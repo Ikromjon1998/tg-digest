@@ -82,7 +82,7 @@ Get a digest in Telegram every morning, without opening Claude Code.
    ```
    Write a digest of my unread Telegram messages with /tg-digest:digest and send it with send_digest. Don't change anything in Telegram.
    ```
-3. Click **Run now** once and choose "always allow" for the tg-digest tools the digest uses, so later runs don't stop to ask.
+3. Click **Run now** once and choose "always allow" for the tg-digest tools the digest uses, so later runs don't stop to ask. Or allow them once for everything, as described in [Fewer permission prompts](#fewer-permission-prompts).
 
 Scheduled tasks run on your computer, so the desktop app has to be open and the computer awake. If the computer was asleep at the scheduled time, the task runs once when it wakes up. For unattended runs, keep the organizing tools off (`write-tools off`) and always-allow only the tools the digest needs.
 
@@ -105,6 +105,27 @@ Scheduled tasks run on your computer, so the desktop app has to be open and the 
 | `send_digest` | Send a digest Claude wrote to your delivery chat only: your Saved Messages, or the chat you set with `deliver-to` | Sends a message (opt-in) |
 
 To turn on the tools that change Telegram, run `tg-digest write-tools on`. To let Claude send digests, run `tg-digest delivery on`. Then reconnect tg-digest with `/mcp`, or restart Claude Code.
+
+### Fewer permission prompts
+
+Claude Code asks before every tg-digest tool call until you allow that tool, and it asks everyone the same way: that's how nothing reads your Telegram without your say. Choose "Yes, and don't ask again" (or "always allow" in a scheduled task) for the tools you're happy with. To allow the reading tools once, for every session including scheduled tasks, add these rules to `permissions.allow` in `~/.claude/settings.json`. Merge them with what's already in the file, or ask Claude Code to add them for you:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__plugin_tg-digest_tg-digest__list_chats",
+      "mcp__plugin_tg-digest_tg-digest__list_folders",
+      "mcp__plugin_tg-digest_tg-digest__get_unread",
+      "mcp__plugin_tg-digest_tg-digest__get_messages",
+      "mcp__plugin_tg-digest_tg-digest__search_messages",
+      "mcp__plugin_tg-digest_tg-digest__review_chats"
+    ]
+  }
+}
+```
+
+Add `"mcp__plugin_tg-digest_tg-digest__send_digest"` too if scheduled digests should go out without asking; it can only send to your delivery chat. Leave `allow_chats`, `leave_chats` and the other tools that change Telegram out, so they keep asking.
 
 ## Command line
 

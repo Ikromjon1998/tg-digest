@@ -49,6 +49,10 @@ Marking as read, archiving, muting and editing folders need `write-tools on`. Af
 
 `delivery on` lets Claude send digests with `send_digest`, only to the user's Saved Messages. `deliver-to "Chat name"` picks another chat (it asks before choosing a chat other people can read), and `deliver-to me` goes back to Saved Messages. Restart Claude Code afterwards. To get a digest every day, the user creates a local scheduled task in the Claude desktop app (Code tab → Scheduled → New task, **Only on this computer**) with instructions like "Write a digest of my unread Telegram messages with /tg-digest:digest and send it with send_digest." The README's "Daily digest" section has the steps.
 
-## 6. Where things are stored
+## 6. Fewer permission prompts
+
+Claude Code asks before each tg-digest tool call until the user allows that tool. If the prompts bother them, offer to add allow rules for the reading tools to `permissions.allow` in `~/.claude/settings.json`, merged with what is already there: `mcp__plugin_tg-digest_tg-digest__` followed by `list_chats`, `list_folders`, `get_unread`, `get_messages`, `search_messages` and `review_chats`, plus `send_digest` if scheduled digests should go out without asking. Only edit the file after they agree, and never add `allow_chats`, `leave_chats` or the other tools that change Telegram. The README section "Fewer permission prompts" has the full snippet.
+
+## 7. Where things are stored
 
 Settings and the login live in `~/.config/tg-digest` (Windows: `%APPDATA%\tg-digest`; `TG_DIGEST_HOME` overrides). `logout` ends the Telegram login and deletes the saved session.

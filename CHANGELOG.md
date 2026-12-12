@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2
+
+- Fewer permission prompts: the digest skill reads all allowed chats with one `get_unread` call instead of one call per chat.
+- README and the setup skill: how to allow the reading tools once in `~/.claude/settings.json`, so daily digests run without prompts while tools that change Telegram keep asking.
+
 ## 0.5.1
 
 - **Works beyond Claude.** Gemini CLI extension (`gemini extensions install https://github.com/Ikromjon1998/tg-digest`), where the skills load too. README setup for the ChatGPT desktop app and Codex, Claude Desktop, and LM Studio for local models, and which apps can't run it (ChatGPT and Gemini on the web).

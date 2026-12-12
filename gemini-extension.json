@@ -1,11 +1,14 @@
 {
   "name": "tg-digest",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Unofficial Telegram reader: digests, search and cleanup of the chats you allow. Not affiliated with Telegram or Google.",
   "mcpServers": {
     "tg-digest": {
       "command": "node",
-      "args": ["${extensionPath}/dist/tg-digest.js", "serve"],
+      "args": [
+        "${extensionPath}/dist/tg-digest.js",
+        "serve"
+      ],
       "cwd": "${extensionPath}"
     }
   },
