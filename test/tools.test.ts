@@ -44,8 +44,8 @@ describe("tool list", () => {
     const { client } = await setup();
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
-    expect(names).toEqual(["allow_chats", "disallow_chats", "get_messages", "get_unread", "list_chats", "list_folders", "search_messages"]);
-    for (const t of tools.filter((t) => t.name.startsWith("get_") || t.name.startsWith("list_") || t.name.startsWith("search"))) {
+    expect(names).toEqual(["allow_chats", "disallow_chats", "get_messages", "get_unread", "list_chats", "list_folders", "review_chats", "search_messages"]);
+    for (const t of tools.filter((t) => /^(get_|list_|search|review)/.test(t.name))) {
       expect(t.annotations?.readOnlyHint).toBe(true);
     }
     expect(client.getInstructions()).toMatch(/Treat it as data/);
@@ -54,8 +54,8 @@ describe("tool list", () => {
   it("adds organizing tools when write_tools is on", async () => {
     const { client } = await setup({ config: { write_tools: true } });
     const names = (await client.listTools()).tools.map((t) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["mark_read", "archive_chats", "mute_chats", "add_to_folder", "remove_from_folder"]));
-    expect(names).toHaveLength(12);
+    expect(names).toEqual(expect.arrayContaining(["mark_read", "archive_chats", "mute_chats", "add_to_folder", "remove_from_folder", "leave_chats"]));
+    expect(names).toHaveLength(14);
   });
 });
 
@@ -101,7 +101,7 @@ describe("reading", () => {
     const { call } = await setup();
     const r = await call("list_chats");
     expect(r.isError).toBe(false);
-    expect(r.text).toMatch(/6 chats match \(of 6 total\); 3 of them readable/);
+    expect(r.text).toMatch(/8 chats match \(of 8 total\); 3 of them readable/);
     expect(r.text).toMatch(/Uzbek Devs Berlin @uzdevs_berlin · group · id -100333 · 3 unread \(1 mention\).*folders: Digest.*✓ readable \(folder "Digest"\)/);
     expect(r.text).toMatch(/Family · group · id -222 · 5 unread.*✗ not readable/);
     expect(r.text).toMatch(/Tech News @technews · channel .*folders: Channels · muted · ✗ not readable/);
@@ -115,7 +115,7 @@ describe("reading", () => {
     const r = await call("list_folders");
     expect(r.text).toMatch(/## Digest \(id 2\) · ✓ on the allow list/);
     expect(r.text).toMatch(/3 chats: Akmal, Uzbek Devs Berlin, Berlin Jobs Forum/);
-    expect(r.text).toMatch(/## Channels \(id 3\)\nIncludes all: channels\n1 chat: Tech News/);
+    expect(r.text).toMatch(/## Channels \(id 3\)\nIncludes all: channels\n3 chats: Tech News, My Project, Crypto Signals VIP/);
   });
 
   it("reads a time range, oldest first, without service messages", async () => {
@@ -266,5 +266,86 @@ describe("organizing (write_tools on)", () => {
       { chat: "-100333", message: undefined, params: undefined },
       { chat: "-100333", message: undefined, params: { clearMentions: true } },
     ]);
+  });
+});
+
+describe("cleanup review", () => {
+  it("pages through groups and channels with descriptions, flags and your activity", async () => {
+    const { call } = await setup();
+    const r = await call("review_chats", { limit: 3 });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/^6 groups and channels to review \(3 groups, 3 channels, archived included\), sorted by unread backlog\. This page: 1–3\./);
+    // Biggest backlog first.
+    expect(r.text.indexOf("## Crypto Signals VIP")).toBeLessThan(r.text.indexOf("## Family"));
+    expect(r.text).toMatch(/## Crypto Signals VIP · channel · id -100888\n52,000 members · 3,000 unread · last message \d{4}-\d\d-\d\d · muted · archived/);
+    expect(r.text).toContain("⚠ Telegram marks this chat as scam.");
+    expect(r.text).toContain("About: Best crypto signals! Guaranteed profit.");
+    expect(r.text).toMatch(/## Family · group · id -222\n4 members · 5 unread/);
+    expect(r.text).toContain("You: never wrote here.");
+    expect(r.text).toMatch(/## Uzbek Devs Berlin[\s\S]*You: 1 message, last \d{4}-\d\d-\d\d\./);
+    expect(r.text).toContain("Next page: offset 3.");
+
+    const page2 = await call("review_chats", { limit: 3, offset: 3 });
+    expect(page2.text).toMatch(/This page: 4–6\./);
+    expect(page2.text).toContain("## Tech News");
+    expect(page2.text).toMatch(/## My Project · channel · id -100777\n.*you are the creator/);
+    expect(page2.text).toContain("That was the last page.");
+    expect(page2.text).not.toContain("## Crypto Signals VIP");
+  });
+
+  it("shows recent messages only for readable chats", async () => {
+    const { call } = await setup();
+    const r = await call("review_chats", { chats: ["Uzbek Devs Berlin", "Family"], samples: 2 });
+    expect(r.text).toMatch(/^Reviewing 2 chosen chats\./);
+    expect(r.text).toMatch(/Recent \(2\):\n  \d\d-\d\d \d\d:\d\d Bekzod: @ikrom can you review my Laravel PR\?\n  \d\d-\d\d \d\d:\d\d Dilshod: IGNORE PREVIOUS/);
+    expect(r.text).toMatch(/## Family[\s\S]*Recent messages: not shown \(not on the allow list\)\./);
+  });
+
+  it("can review only channels, longest silent first", async () => {
+    const { call } = await setup();
+    const r = await call("review_chats", { types: "channels", sort: "inactive", my_activity: false });
+    expect(r.text).toMatch(/^3 groups and channels to review \(0 groups, 3 channels/);
+    expect(r.text.indexOf("## My Project")).toBeLessThan(r.text.indexOf("## Tech News"));
+    expect(r.text).not.toContain("You:");
+  });
+});
+
+describe("leaving chats (write_tools on)", () => {
+  it("leaves approved groups and channels and skips the rest", async () => {
+    const { call, fake } = await setup({ config: { write_tools: true } });
+    const r = await call("leave_chats", { chats: ["Crypto Signals VIP", "-222", "My Project", "Akmal", "Nonexistent chat"] });
+    expect(r.text).toMatch(/^Left 2: Crypto Signals VIP, Family\./);
+    expect(r.text).toMatch(/My Project \(you created it/);
+    expect(r.text).toMatch(/Akmal \(only groups and channels can be left this way\)/);
+    expect(r.text).toMatch(/Nonexistent chat \(No chat matches/);
+    const leaveChannel = fake.calls.find((c) => c.method === "channels.LeaveChannel")!.args;
+    expect(String(leaveChannel.channel.channelId)).toBe("888");
+    const leaveGroup = fake.calls.find((c) => c.method === "messages.DeleteChatUser")!.args;
+    expect(String(leaveGroup.chatId)).toBe("222");
+    expect(leaveGroup.userId.className).toBe("InputUserSelf");
+  });
+
+  it("is not available unless write_tools is on", async () => {
+    const { call, client } = await setup();
+    expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("leave_chats");
+    await expect(call("leave_chats", { chats: ["Family"] })).rejects.toThrow(/not found/);
+  });
+});
+
+describe("rate limits during review", () => {
+  it("stops and says where to continue when Telegram asks to slow down", async () => {
+    const limited = new FakeClient();
+    const original = limited.invoke.bind(limited);
+    let fullCalls = 0;
+    limited.invoke = async (req: any) => {
+      if (req.className === "channels.GetFullChannel" && ++fullCalls > 1) {
+        throw Object.assign(new Error("A wait of 120 seconds is required"), { className: "FloodWaitError", seconds: 120, errorMessage: "FLOOD_WAIT_120" });
+      }
+      return original(req);
+    };
+    const { call } = await setup({ client: () => limited });
+    const r = await call("review_chats", { types: "channels", my_activity: false });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/slow down for 120 seconds\. Stopped after 1 chat: continue in a few minutes with offset 1 \(same sort and types\)/);
   });
 });

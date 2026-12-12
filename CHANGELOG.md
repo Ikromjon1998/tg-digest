@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.2.0
+
+- `review_chats`: review every group and channel for a cleanup (description, members, unread backlog, last activity, your role, scam/fake labels, how many messages you wrote there, recent posts). Pages through large accounts and stops cleanly when Telegram rate-limits.
+- `leave_chats` (organizing tools): leave groups and channels you approved. Skips chats you created and personal chats.
+- New `cleanup` skill: two-pass review, report file with a keep / mute / leave verdict per chat, and leaving only after approval.
+
+## 0.1.0
+
+- First release: read-only digests (`list_chats`, `list_folders`, `get_messages`, `get_unread`, `search_messages`), allow list by Telegram folder or chat, opt-in organizing tools (mark read, archive, mute, folders), CLI for login and settings.

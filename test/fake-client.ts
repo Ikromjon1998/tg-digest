@@ -19,6 +19,8 @@ export const peers = {
   family: new Api.InputPeerChat({ chatId: bigInt(222) }),
   bank: new Api.InputPeerUser({ userId: bigInt(555), accessHash: bigInt(4) }),
   forum: new Api.InputPeerChannel({ channelId: bigInt(666), accessHash: bigInt(5) }),
+  mine: new Api.InputPeerChannel({ channelId: bigInt(777), accessHash: bigInt(6) }),
+  crypto: new Api.InputPeerChannel({ channelId: bigInt(888), accessHash: bigInt(7) }),
 };
 
 const user = (id: number, firstName: string, extra: Any = {}) => ({ className: "User", id: bigInt(id), firstName, ...extra });
@@ -92,6 +94,28 @@ export function makeDialogs(): Any[] {
       date: NOW - 5 * H,
       dialog: { readInboxMaxId: 900, notifySettings: { muteUntil: 0 } },
     },
+    {
+      id: "-100777",
+      title: "My Project",
+      entity: { className: "Channel", id: bigInt(777), title: "My Project", broadcast: true, creator: true },
+      inputEntity: peers.mine,
+      archived: false,
+      unreadCount: 0,
+      unreadMentionsCount: 0,
+      date: NOW - 100 * H,
+      dialog: { readInboxMaxId: 10, notifySettings: { muteUntil: 0 } },
+    },
+    {
+      id: "-100888",
+      title: "Crypto Signals VIP",
+      entity: { className: "Channel", id: bigInt(888), title: "Crypto Signals VIP", broadcast: true, scam: true, participantsCount: 52000 },
+      inputEntity: peers.crypto,
+      archived: true,
+      unreadCount: 3000,
+      unreadMentionsCount: 0,
+      date: NOW - 1 * H,
+      dialog: { readInboxMaxId: 1, notifySettings: { muteUntil: 2147483647 } },
+    },
   ];
 }
 
@@ -114,6 +138,7 @@ export function makeMessages(): Record<string, Any[]> {
       msg(pu(111), 11, NOW - 1 * H, "call me when you can", { sender: sender("Akmal", 111) }),
     ],
     "-100333": [
+      msg(pc(333), 98, NOW - 60 * H, "I can host the next meetup", { out: true, sender: sender("Ikrom", 42) }),
       msg(pc(333), 100, NOW - 50 * H, "weekend meetup at Tempelhof?"),
       msg(pc(333), 101, NOW - 40 * H, "", { media: { className: "MessageMediaPhoto" }, groupedId: bigInt(7) }),
       msg(pc(333), 102, NOW - 40 * H, "photos from the meetup", { media: { className: "MessageMediaPhoto" }, groupedId: bigInt(7) }),
@@ -130,6 +155,11 @@ export function makeMessages(): Record<string, Any[]> {
     ],
     "-222": [msg(pg(222), 51, NOW - 4 * H, "dinner at 7? bring the Laravel book", { sender: sender("Mom", 904) })],
     "555": [msg(pu(555), 5, NOW - 48 * H, "Your card was charged")],
+    "-100777": [msg(pc(777), 3, NOW - 100 * H, "My first post", { post: true, out: true, sender: undefined })],
+    "-100888": [
+      msg(pc(888), 2999, NOW - 2 * H, "🚀 100x GUARANTEED signal, join VIP now", { post: true, sender: undefined }),
+      msg(pc(888), 3000, NOW - 1 * H, "Last chance: 70% off VIP access 💰", { post: true, sender: undefined }),
+    ],
     "-100666": [
       msg(pc(666), 900, NOW - 6 * H, "welcome!"),
       { className: "MessageService", id: 950, date: NOW - 6 * H, peerId: pc(666), action: { className: "MessageActionTopicCreate", title: "Laravel jobs" } },
@@ -218,12 +248,40 @@ export class FakeClient {
       },
     };
   }
+  async getMessages(entity: Any, params: Any = {}) {
+    if (params.fromUser === "me") {
+      const mine = (this.messages[this.chatIdOf(entity)] ?? []).filter((m: Any) => m.out).sort((a: Any, b: Any) => b.date - a.date);
+      const out: Any = mine.slice(0, params.limit ?? 100);
+      out.total = mine.length;
+      return out;
+    }
+    const out: Any[] = [];
+    for await (const m of this.iterMessages(entity, params)) out.push(m);
+    return out;
+  }
   async getForumTopicsByID(_entity: Any, ids: number[]) {
     this.calls.push({ method: "getForumTopicsByID", args: ids });
     return { topics: ids.map((id) => ({ className: "ForumTopic", id, title: id === 950 ? "Laravel jobs" : `T${id}` })) };
   }
   async invoke(req: Any) {
     this.calls.push({ method: req.className, args: req });
+    if (req.className === "channels.GetFullChannel") {
+      const id = utils.getPeerId(req.channel);
+      const about: Record<string, string> = {
+        "-100333": "Uzbek developers in Berlin: meetups, jobs, help",
+        "-100444": "Daily tech news",
+        "-100666": "Jobs in Berlin, by topic",
+        "-100777": "",
+        "-100888": "Best crypto signals! Guaranteed profit. Contact @admin for VIP",
+      };
+      return { className: "messages.ChatFull", fullChat: { className: "ChannelFull", about: about[id] ?? "", participantsCount: id === "-100888" ? 52000 : 1200 } };
+    }
+    if (req.className === "messages.GetFullChat") {
+      return {
+        className: "messages.ChatFull",
+        fullChat: { className: "ChatFull", about: "Family chat", participants: { className: "ChatParticipants", participants: [1, 2, 3, 4] } },
+      };
+    }
     if (req.className === "messages.GetSponsoredMessages") {
       return {
         className: "messages.SponsoredMessages",

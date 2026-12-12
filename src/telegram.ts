@@ -1,6 +1,7 @@
 /**
  * Everything that talks to Telegram. Read access goes through `readable()`, which enforces the allow list.
  */
+import bigInt from "big-integer";
 import { Api, Logger, TelegramClient, utils } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import {
@@ -67,6 +68,12 @@ export function friendlyError(err: unknown): string {
   return raw;
 }
 
+/** Telegram rate limit, as raised by teleproto or as already turned into a user-facing message. */
+export const isFlood = (err: unknown) =>
+  /FLOOD_WAIT|FLOOD_PREMIUM_WAIT|FloodWait|asked tg-digest to slow down/.test(
+    String((err as Any)?.className ?? "") + String((err as Any)?.errorMessage ?? "") + String((err as Any)?.message ?? err),
+  );
+
 const isAuthError = (err: unknown) =>
   /AUTH_KEY_UNREGISTERED|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED|AUTH_KEY_DUPLICATED/.test(
     String((err as Any)?.errorMessage ?? (err as Any)?.message ?? err),
@@ -118,6 +125,9 @@ export function chatInfoFromDialog(d: Any, selfId: string | undefined, nowSec = 
     unreadMark: Boolean(d.dialog?.unreadMark),
     readInboxMaxId: Number(d.dialog?.readInboxMaxId ?? 0),
     lastMessageDate: typeof d.date === "number" ? d.date : d.message?.date,
+    role: kind === "group" || kind === "supergroup" || kind === "channel" ? (e.creator ? "creator" : e.adminRights ? "admin" : "member") : undefined,
+    flags: ["scam", "fake", "verified", "restricted"].filter((f) => Boolean(e[f])),
+    members: typeof e.participantsCount === "number" ? e.participantsCount : undefined,
   };
 }
 
@@ -163,7 +173,21 @@ export interface HistoryResult {
   topicTitles?: Map<number, string>;
 }
 
+export interface ReviewInfo {
+  about?: string;
+  members?: number;
+  /** How many messages the user wrote in this chat, and when the last one was. Groups only. */
+  myMessages?: number;
+  myLastMessage?: number;
+  /** Newest messages, oldest first. Only for readable chats. */
+  samples?: SimpleMsg[];
+  /** Samples were asked for but the chat isn't readable. */
+  samplesHidden?: boolean;
+  errors: string[];
+}
+
 const CACHE_MS = 60_000;
+const FULL_INFO_CACHE_MS = 30 * 60_000;
 /** Connecting includes the key exchange and the first request; Telegram normally answers in a few seconds. */
 export const CONNECT_TIMEOUT_MS = Number(process.env.TG_DIGEST_CONNECT_TIMEOUT_MS ?? 30_000);
 /** Safety net for one tool's worth of requests (flood waits up to 60 s are slept through). */
@@ -191,6 +215,7 @@ export class TelegramService {
   private foldersCache?: { at: number; folders: FolderInfo[]; raw: Any[] };
   private refs = new Map<string, ChatRef>();
   private names = new Map<string, string>();
+  private fullInfo = new Map<string, { at: number; about?: string; members?: number }>();
 
   private readonly connectTimeoutMs: number;
   private readonly callTimeoutMs: number;
@@ -475,6 +500,86 @@ export class TelegramService {
       if (entry.chat.forum) entry.topicTitles = await this.topicTitles(entry.chat, entry.msgs);
     }
     return { results, more, skippedNotAllowed };
+  }
+
+  // ---- Reviewing chats for a cleanup ----
+
+  /** Description and member count (cached), the user's own activity, and optionally recent messages. */
+  async reviewInfo(chat: ChatInfo, opts: { samples: number; myActivity: boolean; readable: boolean }): Promise<ReviewInfo> {
+    const info: ReviewInfo = { errors: [] };
+    const ref = this.refs.get(chat.id);
+    const input = this.inputOf(chat);
+
+    const cached = this.fullInfo.get(chat.id);
+    if (cached && Date.now() - cached.at < FULL_INFO_CACHE_MS) {
+      info.about = cached.about;
+      info.members = cached.members;
+    } else if (chat.kind === "channel" || chat.kind === "supergroup" || chat.kind === "group") {
+      try {
+        const res: Any =
+          chat.kind === "group"
+            ? await this.call((c) => c.invoke(new Api.messages.GetFullChat({ chatId: ref?.entity?.id ?? bigInt(chat.id.replace(/^-/, "")) })))
+            : await this.call((c) => c.invoke(new Api.channels.GetFullChannel({ channel: input })));
+        const full = res?.fullChat;
+        info.about = typeof full?.about === "string" && full.about.trim() ? full.about.trim() : undefined;
+        info.members =
+          typeof full?.participantsCount === "number"
+            ? full.participantsCount
+            : Array.isArray(full?.participants?.participants)
+              ? full.participants.participants.length
+              : chat.members;
+        this.fullInfo.set(chat.id, { at: Date.now(), about: info.about, members: info.members });
+      } catch (err) {
+        if (isFlood(err)) throw err;
+        info.errors.push(`details: ${err instanceof Error ? err.message : String(err)}`);
+        info.members = chat.members;
+      }
+    }
+
+    const canWrite = chat.kind === "group" || chat.kind === "supergroup" || chat.role === "creator" || chat.role === "admin";
+    if (opts.myActivity && canWrite) {
+      try {
+        const mine: Any = await this.call((c) => c.getMessages(input, { fromUser: "me", limit: 1 }));
+        info.myMessages = typeof mine?.total === "number" ? mine.total : Array.isArray(mine) ? mine.length : undefined;
+        info.myLastMessage = mine?.[0]?.date;
+      } catch (err) {
+        if (isFlood(err)) throw err;
+        info.errors.push(`your activity: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    if (opts.samples > 0) {
+      if (!opts.readable) info.samplesHidden = true;
+      else {
+        try {
+          const res = await this.history(chat, { limit: opts.samples });
+          info.samples = res.msgs;
+        } catch (err) {
+          if (isFlood(err)) throw err;
+          info.errors.push(`messages: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    }
+    return info;
+  }
+
+  /**
+   * Leaves a group or channel. Refuses chats the user created (Telegram doesn't let a creator simply leave,
+   * and it would orphan the chat) and personal chats.
+   */
+  async leave(chat: ChatInfo): Promise<void> {
+    if (chat.role === "creator") throw new UserFacingError("you created it (delete or transfer it in Telegram instead)");
+    const ref = this.refs.get(chat.id);
+    if (!ref) throw new UserFacingError("not in the chat list any more");
+    if (chat.kind === "channel" || chat.kind === "supergroup") {
+      await this.call((c) => c.invoke(new Api.channels.LeaveChannel({ channel: ref.input })));
+    } else if (chat.kind === "group") {
+      await this.call((c) => c.invoke(new Api.messages.DeleteChatUser({ chatId: ref.entity.id, userId: new Api.InputUserSelf() })));
+    } else {
+      throw new UserFacingError("only groups and channels can be left this way");
+    }
+    this.fullInfo.delete(chat.id);
+    this.invalidate();
   }
 
   // ---- Organizing (only registered when write_tools is on) ----

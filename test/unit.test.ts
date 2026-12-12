@@ -202,6 +202,11 @@ describe("misc", () => {
     );
     expect(info).toMatchObject({ kind: "channel", usernames: ["new"], muted: true, unreadCount: 3, readInboxMaxId: 5 });
     expect(chatInfoFromDialog({ id: "42", entity: { className: "User", self: true } }, "42")?.title).toBe("Saved Messages");
+    const owned = chatInfoFromDialog({ id: "-1009", title: "Mine", entity: { className: "Channel", megagroup: true, creator: true, fake: true } }, "42");
+    expect(owned).toMatchObject({ kind: "supergroup", role: "creator", flags: ["fake"] });
+    const admin = chatInfoFromDialog({ id: "-5", title: "G", entity: { className: "Chat", adminRights: {}, participantsCount: 7 } }, "42");
+    expect(admin).toMatchObject({ kind: "group", role: "admin", members: 7 });
+    expect(chatInfoFromDialog({ id: "7", entity: { className: "User", firstName: "A" } }, "42")?.role).toBeUndefined();
   });
   it("explains dead logins and flood waits", () => {
     expect(friendlyError({ errorMessage: "AUTH_KEY_UNREGISTERED" })).toMatch(/no longer valid/);

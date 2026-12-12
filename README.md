@@ -11,6 +11,7 @@ tg-digest is an MCP server packaged as a Claude Code plugin. It runs on your com
 - **Catch up:** unread messages from your chosen chats, with anything that mentions you first.
 - **Summarize a chat:** "Summarize Uzbek Devs Berlin since Monday. Anything about jobs?" Messages are grouped by day, and by topic in groups that have topics.
 - **Search:** "Find the meetup address in my chats."
+- **Clean up:** a report on every group and channel (description, members, unread backlog, whether you ever write there, scam/fake labels, recent posts) with a keep / mute / leave verdict. Claude leaves the ones you approve.
 - **Organize (opt-in):** sort chats into folders, archive or mute noisy ones, mark chats as read.
 
 ## Safety and privacy
@@ -56,8 +57,9 @@ Talk to Claude normally:
 - "Summarize the Tech News channel since yesterday as headlines."
 - "Search my chats for the address of Saturday's meetup."
 - "Organize my channels into folders." (needs the organizing tools)
+- `/tg-digest:cleanup`, or "Which groups and channels should I leave? I care about jobs in Berlin, studies and tech." Claude reviews every group and channel, writes `telegram-cleanup-report.md`, and leaves only the chats you approve (needs the organizing tools).
 
-The `digest` skill tells Claude how to write a good digest. Use `/tg-digest:setup` to check the login or the allow list, and `/tg-digest:organize` for a cleanup plan.
+The `digest` skill tells Claude how to write a good digest. Use `/tg-digest:setup` to check the login or the allow list, `/tg-digest:organize` for folders, and `/tg-digest:cleanup` to leave chats you don't need.
 
 ## Tools
 
@@ -68,11 +70,13 @@ The `digest` skill tells Claude how to write a good digest. Use `/tg-digest:setu
 | `get_messages` | Messages from one allowed chat, by time range or unread only | No |
 | `get_unread` | Unread messages from all allowed chats, mentions first | No |
 | `search_messages` | Search allowed chats | No |
+| `review_chats` | For a cleanup: description, members, unread backlog, last activity, your role, scam/fake labels, how often you wrote there, recent posts (allowed chats only) | No |
 | `allow_chats` / `disallow_chats` | Edit the allow list in your config file | No |
 | `mark_read` | Mark chats as read on all your devices | Yes (opt-in) |
 | `archive_chats` | Archive or unarchive chats | Yes (opt-in) |
 | `mute_chats` | Mute for a while, forever, or unmute | Yes (opt-in) |
 | `add_to_folder` / `remove_from_folder` | Edit chat folders, creating one if needed | Yes (opt-in) |
+| `leave_chats` | Leave groups and channels you approved (skips chats you created and personal chats) | Yes (opt-in) |
 
 To turn on the tools that change Telegram, run `tg-digest write-tools on`. Then reconnect tg-digest with `/mcp`, or restart Claude Code.
 
@@ -89,7 +93,7 @@ The plugin runs the server for you. These commands are for setup. Run them with 
 | `allow <chat>…` / `allow --folder <name>…` | Allow chats (id, @username, t.me link, or name) or folders |
 | `disallow …` | Remove from the allow list |
 | `allow-all on\|off` | Let Claude read every chat (off by default) |
-| `write-tools on\|off` | Turn the organizing tools on or off (off by default) |
+| `write-tools on\|off` | Turn the organizing tools (including leaving chats) on or off (off by default) |
 | `config` | Show the settings file |
 
 Settings live in `config.json` next to the session:

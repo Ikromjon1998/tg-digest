@@ -22,6 +22,12 @@ export interface ChatInfo {
   unreadMark: boolean;
   readInboxMaxId: number;
   lastMessageDate?: number;
+  /** Groups and channels: the user's role. */
+  role?: "creator" | "admin" | "member";
+  /** Telegram's own labels: scam, fake, verified, restricted. */
+  flags?: string[];
+  /** Member count when Telegram sends it with the chat list. */
+  members?: number;
 }
 
 export interface FolderInfo {

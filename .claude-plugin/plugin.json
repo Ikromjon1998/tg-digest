@@ -1,7 +1,7 @@
 {
   "name": "tg-digest",
   "displayName": "tg-digest",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Unofficial Telegram reader for Claude: summarize the chats, groups and channels you allow, catch up on unread messages, and (opt-in) organize chats into folders. Runs locally and uses the Telegram API with your own api_id. Not affiliated with Telegram.",
   "author": {
     "name": "Ikromjon Ochilov",
@@ -10,5 +10,12 @@
   "homepage": "https://github.com/Ikromjon1998/tg-digest#readme",
   "repository": "https://github.com/Ikromjon1998/tg-digest",
   "license": "MIT",
-  "keywords": ["telegram", "digest", "summaries", "unread", "chats", "mcp"]
+  "keywords": [
+    "telegram",
+    "digest",
+    "summaries",
+    "unread",
+    "chats",
+    "mcp"
+  ]
 }

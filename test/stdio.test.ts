@@ -27,7 +27,7 @@ describe("built server over stdio", () => {
     const client = await start();
     expect(client.getServerVersion()?.name).toBe("tg-digest");
     const tools = (await client.listTools()).tools.map((t) => t.name);
-    expect(tools).toHaveLength(7);
+    expect(tools).toHaveLength(8);
     const r: any = await client.callTool({ name: "get_unread", arguments: {} });
     expect(r.isError).toBe(true);
     expect(r.content[0].text).toMatch(/not logged in to Telegram yet/);
@@ -37,7 +37,7 @@ describe("built server over stdio", () => {
 
   it("registers organizing tools from config", async () => {
     const client = await start({ write_tools: true });
-    expect((await client.listTools()).tools).toHaveLength(12);
+    expect((await client.listTools()).tools).toHaveLength(14);
     await client.close();
   }, 20_000);
 });
