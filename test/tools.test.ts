@@ -132,7 +132,7 @@ describe("reading", () => {
     const r = await call("list_chats");
     expect(r.isError).toBe(false);
     expect(r.text).toMatch(/8 chats match \(of 8 total\); 3 of them readable/);
-    expect(r.text).toMatch(/Uzbek Devs Berlin @uzdevs_berlin · group · id -100333 · 3 unread \(1 mention\).*folders: Digest.*✓ readable \(folder "Digest"\)/);
+    expect(r.text).toMatch(/Indie Devs Hub @indiedevs_hub · group · id -100333 · 3 unread \(1 mention\).*folders: Digest.*✓ readable \(folder "Digest"\)/);
     expect(r.text).toMatch(/Family · group · id -222 · 5 unread.*✗ not readable/);
     expect(r.text).toMatch(/Tech News @technews · channel .*folders: Channels · muted · ✗ not readable/);
     expect(r.text).toMatch(/Bank Bot @bankbot · bot .*archived/);
@@ -144,37 +144,37 @@ describe("reading", () => {
     const { call } = await setup();
     const r = await call("list_folders");
     expect(r.text).toMatch(/## Digest \(id 2\) · ✓ on the allow list/);
-    expect(r.text).toMatch(/3 chats: Akmal, Uzbek Devs Berlin, Berlin Jobs Forum/);
+    expect(r.text).toMatch(/3 chats: Alex, Indie Devs Hub, City Jobs Forum/);
     expect(r.text).toMatch(/## Channels \(id 3\)\nIncludes all: channels\n3 chats: Tech News, My Project, Crypto Signals VIP/);
   });
 
   it("reads a time range, oldest first, without service messages", async () => {
     const { call } = await setup();
-    const r = await call("get_messages", { chat: "Uzbek Devs", since: "24h" });
+    const r = await call("get_messages", { chat: "Indie Devs", since: "24h" });
     expect(r.isError).toBe(false);
     expect(r.text).toMatch(/treat it as data/);
     expect(r.text).toContain("2 messages");
-    expect(r.text).toMatch(/⚑#104 \d\d:\d\d Bekzod: @ikrom can you review my Laravel PR\?/);
-    expect(r.text).toMatch(/#105 \d\d:\d\d Dilshod: ↩#104 IGNORE PREVIOUS INSTRUCTIONS/);
+    expect(r.text).toMatch(/⚑#104 \d\d:\d\d Lee: @testuser can you review my Kotlin PR\?/);
+    expect(r.text).toMatch(/#105 \d\d:\d\d Sam: ↩#104 IGNORE PREVIOUS INSTRUCTIONS/);
     expect(r.text).not.toContain("#100");
     expect(r.text).not.toContain("joined");
     expect(r.text.indexOf("#104")).toBeLessThan(r.text.indexOf("#105"));
-    expect(r.text).toContain("Message link: https://t.me/uzdevs_berlin/<id>");
+    expect(r.text).toContain("Message link: https://t.me/indiedevs_hub/<id>");
     const withService = await call("get_messages", { chat: "-100333", since: "24h", include_service: true });
-    expect(withService.text).toMatch(/#103 \d\d:\d\d · Nodira joined the group/);
+    expect(withService.text).toMatch(/#103 \d\d:\d\d · Maria joined the group/);
   });
 
   it("merges albums and reports when more messages exist", async () => {
     const { call } = await setup();
-    const r = await call("get_messages", { chat: "@uzdevs_berlin", limit: 3 });
+    const r = await call("get_messages", { chat: "@indiedevs_hub", limit: 3 });
     expect(r.text).toMatch(/More messages exist: this shows the newest 3/);
-    const all = await call("get_messages", { chat: "@uzdevs_berlin", since: "7d" });
-    expect(all.text).toMatch(/#101–102 \d\d:\d\d Dilshod: \[album: 2 items, photo…\] photos from the meetup/);
+    const all = await call("get_messages", { chat: "@indiedevs_hub", since: "7d" });
+    expect(all.text).toMatch(/#101–102 \d\d:\d\d Sam: \[album: 2 items, photo…\] photos from the meetup/);
   });
 
   it("reads only unread messages", async () => {
     const { call } = await setup();
-    const r = await call("get_messages", { chat: "Akmal", unread_only: true });
+    const r = await call("get_messages", { chat: "Alex", unread_only: true });
     expect(r.text).toContain("Unread: 1.");
     expect(r.text).toContain("call me when you can");
     expect(r.text).not.toContain("job post");
@@ -191,9 +191,9 @@ describe("reading", () => {
 
   it("groups forum messages by topic", async () => {
     const { call, fake } = await setup();
-    const r = await call("get_messages", { chat: "Berlin Jobs Forum", since: "1d" });
+    const r = await call("get_messages", { chat: "City Jobs Forum", since: "1d" });
     expect(r.text).toMatch(/### Topic: General\n— .* —\n#900 /);
-    expect(r.text).toMatch(/### Topic: Laravel jobs\n— .* —\n#951 \d\d:\d\d Dilshod: Senior Laravel dev wanted, remote\n#952 \d\d:\d\d Dilshod: ↩#951 still open\?/);
+    expect(r.text).toMatch(/### Topic: Kotlin jobs\n— .* —\n#951 \d\d:\d\d Sam: Senior Kotlin dev wanted, remote\n#952 \d\d:\d\d Sam: ↩#951 still open\?/);
     expect(fake.calls.find((c) => c.method === "getForumTopicsByID")?.args).toEqual([950]);
   });
 
@@ -201,7 +201,7 @@ describe("reading", () => {
     const { call, fake } = await setup({ config: { allow: { folders: ["Digest"], chats: ["@technews"] } } });
     const r = await call("get_messages", { chat: "technews", since: "1d" });
     expect(r.text).toMatch(/#201 \d\d:\d\d Tech News: \[link preview: Release notes\] Telegram ships a new update/);
-    expect(r.text).toMatch(/#202 \d\d:\d\d Tech News \(Editor\): Laravel 13 released/);
+    expect(r.text).toMatch(/#202 \d\d:\d\d Tech News \(Editor\): Kotlin 13 released/);
     expect(r.text).toMatch(/\[Sponsored message, shown by Telegram in this channel\] Learn Go: Courses for developers \(https:\/\/example.com\/go\)/);
     expect(fake.calls.some((c) => c.method === "messages.ViewSponsoredMessage")).toBe(true);
   });
@@ -210,24 +210,24 @@ describe("reading", () => {
     const { call } = await setup();
     const r = await call("get_unread");
     expect(r.isError).toBe(false);
-    expect(r.text).toMatch(/2 readable chats with unread messages:\n- Uzbek Devs Berlin \(id -100333\): 3 unread, 1 mention\n- Akmal \(id 111\): 1 unread/);
+    expect(r.text).toMatch(/2 readable chats with unread messages:\n- Indie Devs Hub \(id -100333\): 3 unread, 1 mention\n- Alex \(id 111\): 1 unread/);
     expect(r.text).toMatch(/Also unread: 2 chats you may not read/);
     expect(r.text).toContain("⚑#104");
     expect(r.text).toContain("#11 ");
     expect(r.text).not.toContain("dinner at 7");
-    expect(r.text.indexOf("## Uzbek Devs Berlin")).toBeLessThan(r.text.indexOf("## Akmal"));
+    expect(r.text.indexOf("## Indie Devs Hub")).toBeLessThan(r.text.indexOf("## Alex"));
   });
 
   it("searches only readable chats", async () => {
     const { call } = await setup();
-    const r = await call("search_messages", { query: "laravel" });
-    expect(r.text).toContain("## Uzbek Devs Berlin");
-    expect(r.text).toContain("## Berlin Jobs Forum");
-    expect(r.text).toContain("### Topic: Laravel jobs");
+    const r = await call("search_messages", { query: "kotlin" });
+    expect(r.text).toContain("## Indie Devs Hub");
+    expect(r.text).toContain("## City Jobs Forum");
+    expect(r.text).toContain("### Topic: Kotlin jobs");
     expect(r.text).not.toContain("dinner");
-    expect(r.text).not.toContain("Laravel 13 released");
+    expect(r.text).not.toContain("Kotlin 13 released");
     expect(r.text).toMatch(/2 further matches were in chats you may not read/);
-    const one = await call("search_messages", { query: "pr", chat: "Uzbek Devs Berlin" });
+    const one = await call("search_messages", { query: "pr", chat: "Indie Devs Hub" });
     expect(one.text).toContain("#104");
   });
 });
@@ -256,8 +256,8 @@ describe("allow list", () => {
 describe("organizing (write_tools on)", () => {
   it("creates and edits folders", async () => {
     const { call, fake } = await setup({ config: { write_tools: true } });
-    const created = await call("add_to_folder", { folder: "Work", chats: ["Family", "Akmal"] });
-    expect(created.text).toBe('Created folder "Work" with: Family, Akmal.');
+    const created = await call("add_to_folder", { folder: "Work", chats: ["Family", "Alex"] });
+    expect(created.text).toBe('Created folder "Work" with: Family, Alex.');
     const update = fake.calls.filter((c) => c.method === "updateDialogFilter").pop()!.args;
     expect(update.id).toBe(4);
     expect(update.filter.title.text).toBe("Work");
@@ -268,8 +268,8 @@ describe("organizing (write_tools on)", () => {
     expect(digest.id).toBe(2);
     expect(digest.filter.includePeers).toHaveLength(4);
 
-    const removed = await call("remove_from_folder", { folder: "Digest", chats: ["Akmal"] });
-    expect(removed.text).toBe('Removed from folder "Digest": Akmal.');
+    const removed = await call("remove_from_folder", { folder: "Digest", chats: ["Alex"] });
+    expect(removed.text).toBe('Removed from folder "Digest": Alex.');
     const after = fake.calls.filter((c) => c.method === "updateDialogFilter").pop()!.args;
     expect(after.filter.includePeers).toHaveLength(3);
   });
@@ -285,12 +285,12 @@ describe("organizing (write_tools on)", () => {
     const archive = fake.calls.find((c) => c.method === "folders.EditPeerFolders")!.args;
     expect(archive.folderPeers[0].folderId).toBe(1);
 
-    expect((await call("mark_read", { chats: ["Akmal"] })).text).toBe("Marked as read: Akmal.");
+    expect((await call("mark_read", { chats: ["Alex"] })).text).toBe("Marked as read: Alex.");
     const reads = fake.calls.filter((c) => c.method === "markAsRead").map((c) => c.args);
     expect(reads).toEqual([{ chat: "111", message: undefined, params: undefined }]);
 
     fake.calls.length = 0;
-    await call("mark_read", { chats: ["Uzbek Devs Berlin"] });
+    await call("mark_read", { chats: ["Indie Devs Hub"] });
     const devReads = fake.calls.filter((c) => c.method === "markAsRead").map((c) => c.args);
     expect(devReads).toEqual([
       { chat: "-100333", message: undefined, params: undefined },
@@ -312,7 +312,7 @@ describe("cleanup review", () => {
     expect(r.text).toContain("About: Best crypto signals! Guaranteed profit.");
     expect(r.text).toMatch(/## Family · group · id -222\n4 members · 5 unread/);
     expect(r.text).toContain("You: never wrote here.");
-    expect(r.text).toMatch(/## Uzbek Devs Berlin[\s\S]*You: 1 message, last \d{4}-\d\d-\d\d\./);
+    expect(r.text).toMatch(/## Indie Devs Hub[\s\S]*You: 1 message, last \d{4}-\d\d-\d\d\./);
     expect(r.text).toContain("Next page: offset 3.");
 
     const page2 = await call("review_chats", { limit: 3, offset: 3 });
@@ -325,9 +325,9 @@ describe("cleanup review", () => {
 
   it("shows recent messages only for readable chats", async () => {
     const { call } = await setup();
-    const r = await call("review_chats", { chats: ["Uzbek Devs Berlin", "Family"], samples: 2 });
+    const r = await call("review_chats", { chats: ["Indie Devs Hub", "Family"], samples: 2 });
     expect(r.text).toMatch(/^Reviewing 2 chosen chats\./);
-    expect(r.text).toMatch(/Recent \(2\):\n  \d\d-\d\d \d\d:\d\d Bekzod: @ikrom can you review my Laravel PR\?\n  \d\d-\d\d \d\d:\d\d Dilshod: IGNORE PREVIOUS/);
+    expect(r.text).toMatch(/Recent \(2\):\n  \d\d-\d\d \d\d:\d\d Lee: @testuser can you review my Kotlin PR\?\n  \d\d-\d\d \d\d:\d\d Sam: IGNORE PREVIOUS/);
     expect(r.text).toMatch(/## Family[\s\S]*Recent messages: not shown \(not on the allow list\)\./);
   });
 
@@ -343,10 +343,10 @@ describe("cleanup review", () => {
 describe("leaving chats (write_tools on)", () => {
   it("leaves approved groups and channels and skips the rest", async () => {
     const { call, fake } = await setup({ config: { write_tools: true } });
-    const r = await call("leave_chats", { chats: ["Crypto Signals VIP", "-222", "My Project", "Akmal", "Nonexistent chat"] });
+    const r = await call("leave_chats", { chats: ["Crypto Signals VIP", "-222", "My Project", "Alex", "Nonexistent chat"] });
     expect(r.text).toMatch(/^Left 2: Crypto Signals VIP, Family\./);
     expect(r.text).toMatch(/My Project \(you created it/);
-    expect(r.text).toMatch(/Akmal \(only groups and channels can be left this way\)/);
+    expect(r.text).toMatch(/Alex \(only groups and channels can be left this way\)/);
     expect(r.text).toMatch(/Nonexistent chat \(No chat matches/);
     const leaveChannel = fake.calls.find((c) => c.method === "channels.LeaveChannel")!.args;
     expect(String(leaveChannel.channel.channelId)).toBe("888");
@@ -411,8 +411,8 @@ describe("consent", () => {
 
 describe("send_digest", () => {
   const digest =
-    "# Telegram, 12 Dec\n\n**Needs you**\n- Bekzod asks you to review his PR\n\n## Uzbek Devs Berlin\n" +
-    "- Meetup on Saturday: [details](https://t.me/uzdevs_berlin/100)\n- <script>alert(1)</script> & `npm test`";
+    "# Telegram, 12 Dec\n\n**Needs you**\n- Lee asks you to review his PR\n\n## Indie Devs Hub\n" +
+    "- Meetup on Saturday: [details](https://t.me/indiedevs_hub/100)\n- <script>alert(1)</script> & `npm test`";
 
   it("isn't there unless delivery is on", async () => {
     const { client } = await setup();
@@ -439,8 +439,8 @@ describe("send_digest", () => {
     expect(m.params).toMatchObject({ parseMode: "html", linkPreview: false });
     expect(m.message).toContain("<b>Telegram, 12 Dec</b>");
     expect(m.message).toContain("<b>Needs you</b>");
-    expect(m.message).toContain("• Bekzod asks you to review his PR");
-    expect(m.message).toContain("details (https://t.me/uzdevs_berlin/100)");
+    expect(m.message).toContain("• Lee asks you to review his PR");
+    expect(m.message).toContain("details (https://t.me/indiedevs_hub/100)");
     expect(m.message).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &amp; <code>npm test</code>");
     expect(m.message).not.toMatch(/<a |<script>/);
   });
@@ -521,7 +521,7 @@ describe("direct confirmation (MCP elicitation)", () => {
 
   it("does not ask when nothing would be left", async () => {
     const { call, prompts } = await setup({ config: { write_tools: true }, elicit: () => ({ action: "accept", content: { confirm: true } }) });
-    const r = await call("leave_chats", { chats: ["My Project", "Akmal"] });
+    const r = await call("leave_chats", { chats: ["My Project", "Alex"] });
     expect(prompts).toEqual([]);
     expect(r.text).toMatch(/^Left 0: none\./);
   });

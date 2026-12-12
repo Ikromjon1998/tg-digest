@@ -5,6 +5,7 @@
 - **On npm.** `npx -y tg-digest <command>` replaces `npx -y github:Ikromjon1998/tg-digest <command>` everywhere: shorter, versioned and faster to start. Pin a version with `npx -y tg-digest@0.6.1`.
 - The Release workflow publishes to npm from GitHub Actions with provenance, without a stored token.
 - README badges.
+- Test data and README examples use made-up names and places only.
 
 ## 0.6.0
 

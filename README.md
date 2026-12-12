@@ -26,7 +26,7 @@ tg-digest is an MCP server packaged as a plugin for Claude Code, Codex and Gemin
 ## What it does
 
 - **Catch up:** unread messages from your chosen chats, with anything that mentions you first.
-- **Summarize a chat:** "Summarize Uzbek Devs Berlin since Monday. Anything about jobs?" Messages are grouped by day, and by topic in groups that have topics.
+- **Summarize a chat:** "Summarize the Indie Devs Hub group since Monday. Anything about jobs?" Messages are grouped by day, and by topic in groups that have topics.
 - **Search:** "Find the meetup address in my chats."
 - **Clean up:** a report on every group and channel (description, members, unread backlog, whether you ever write there, scam/fake labels, recent posts) with a keep / mute / leave verdict. Claude leaves the ones you approve.
 - **Organize (opt-in):** sort chats into folders, archive or mute noisy ones, mark chats as read.
@@ -79,7 +79,7 @@ Talk to Claude normally:
 - "Summarize the Tech News channel since yesterday as headlines."
 - "Search my chats for the address of Saturday's meetup."
 - "Organize my channels into folders." (needs the organizing tools)
-- `/tg-digest:cleanup`, or "Which groups and channels should I leave? I care about jobs in Berlin, studies and tech." Claude reviews every group and channel, writes `telegram-cleanup-report.md`, and leaves only the chats you approve (needs the organizing tools).
+- `/tg-digest:cleanup`, or "Which groups and channels should I leave? I care about jobs, studies and tech." Claude reviews every group and channel, writes `telegram-cleanup-report.md`, and leaves only the chats you approve (needs the organizing tools).
 
 The `digest` skill tells Claude how to write a good digest. Use `/tg-digest:setup` to check the login or the allow list, `/tg-digest:organize` for folders, and `/tg-digest:cleanup` to leave chats you don't need.
 

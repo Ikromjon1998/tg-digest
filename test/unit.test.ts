@@ -11,8 +11,8 @@ import { parseDuration, parseTime } from "../src/time.js";
 
 const chat = (over: Partial<ChatInfo> = {}): ChatInfo => ({
   id: "-1001",
-  title: "Uzbek Devs",
-  usernames: ["uzdevs"],
+  title: "Indie Devs",
+  usernames: ["indiedevs"],
   kind: "supergroup",
   isContact: false,
   archived: false,
@@ -44,10 +44,10 @@ const folder = (over: Partial<FolderInfo> = {}): FolderInfo => ({
 
 describe("references", () => {
   it("reads usernames and links", () => {
-    expect(usernameFromRef("@UzDevs")).toBe("uzdevs");
-    expect(usernameFromRef("https://t.me/uzdevs/123")).toBe("uzdevs");
+    expect(usernameFromRef("@IndieDevs")).toBe("indiedevs");
+    expect(usernameFromRef("https://t.me/indiedevs/123")).toBe("indiedevs");
     expect(usernameFromRef("t.me/c/1234/5")).toBeUndefined();
-    expect(usernameFromRef("Uzbek Devs")).toBeUndefined();
+    expect(usernameFromRef("Indie Devs")).toBeUndefined();
   });
   it("reads ids, including t.me/c links", () => {
     expect(idsFromRef("-1001234")).toEqual(["-1001234"]);
@@ -57,15 +57,15 @@ describe("references", () => {
   it("matches chats by id, username, title", () => {
     const c = chat();
     expect(chatMatchesRef(c, "-1001")).toBe(true);
-    expect(chatMatchesRef(c, "@uzdevs")).toBe(true);
-    expect(chatMatchesRef(c, "uzbek  devs")).toBe(true);
-    expect(chatMatchesRef(c, "Uzbek")).toBe(false);
+    expect(chatMatchesRef(c, "@indiedevs")).toBe(true);
+    expect(chatMatchesRef(c, "indie  devs")).toBe(true);
+    expect(chatMatchesRef(c, "Indie")).toBe(false);
   });
   it("resolves exact, partial and ambiguous names", () => {
-    const chats = [chat(), chat({ id: "2", title: "Uzbek Cooks", usernames: [], kind: "group" }), chat({ id: "3", title: "Mom", usernames: [], kind: "user" })];
-    expect("chat" in resolveChat(chats, "mom") && resolveChat(chats, "mom")).toBeTruthy();
+    const chats = [chat(), chat({ id: "2", title: "Indie Cooks", usernames: [], kind: "group" }), chat({ id: "3", title: "Ana", usernames: [], kind: "user" })];
+    expect("chat" in resolveChat(chats, "ana") && resolveChat(chats, "ana")).toBeTruthy();
     expect("chat" in resolveChat(chats, "Cooks")).toBe(true);
-    const amb = resolveChat(chats, "Uzbek");
+    const amb = resolveChat(chats, "Indie");
     expect("error" in amb && amb.candidates.length).toBe(2);
     expect("error" in resolveChat(chats, "nothing")).toBe(true);
   });
@@ -134,20 +134,20 @@ describe("formatting", () => {
   });
 
   it("renders days, albums, replies and mentions", () => {
-    const c = chat({ usernames: ["uzdevs"] });
+    const c = chat({ usernames: ["indiedevs"] });
     const base = new Date(2026, 11, 10, 9, 0).getTime() / 1000;
     const msgs = [
-      { id: 1, date: base, sender: "Akmal", out: false, mentioned: false, text: "hi all" },
-      { id: 2, date: base + 60, sender: "Akmal", out: false, mentioned: false, text: "", media: "photo", groupedId: "g" },
-      { id: 3, date: base + 61, sender: "Akmal", out: false, mentioned: false, text: "meetup pics", media: "photo", groupedId: "g" },
+      { id: 1, date: base, sender: "Alex", out: false, mentioned: false, text: "hi all" },
+      { id: 2, date: base + 60, sender: "Alex", out: false, mentioned: false, text: "", media: "photo", groupedId: "g" },
+      { id: 3, date: base + 61, sender: "Alex", out: false, mentioned: false, text: "meetup pics", media: "photo", groupedId: "g" },
       { id: 4, date: base + 86400, sender: "Me", out: true, mentioned: false, text: "thanks", replyTo: 3 },
-      { id: 5, date: base + 86500, sender: "Bekzod", out: false, mentioned: true, text: "@ikrom review?" },
+      { id: 5, date: base + 86500, sender: "Lee", out: false, mentioned: true, text: "@testuser review?" },
     ];
     const { text } = renderChat(c, msgs, { maxChars: 10_000 });
-    expect(text).toContain("## Uzbek Devs (supergroup @uzdevs, id -1001)");
-    expect(text).toContain("Message link: https://t.me/uzdevs/<id>");
+    expect(text).toContain("## Indie Devs (supergroup @indiedevs, id -1001)");
+    expect(text).toContain("Message link: https://t.me/indiedevs/<id>");
     expect(text).toContain("— Thu 2026-12-10 —");
-    expect(text).toContain("#2–3 09:01 Akmal: [album: 2 items, photo…] meetup pics");
+    expect(text).toContain("#2–3 09:01 Alex: [album: 2 items, photo…] meetup pics");
     expect(text).toContain("#4 09:00 Me: ↩#3 thanks");
     expect(text).toContain("⚑#5");
     expect(text.indexOf("Thu 2026-12-10")).toBeLessThan(text.indexOf("Fri 2026-12-11"));
@@ -226,7 +226,7 @@ describe("misc", () => {
 describe("delivery helpers", () => {
   it("formats Markdown for Telegram without hiding links", () => {
     expect(toTelegramHtml("## Title **x**")).toBe("<b>Title x</b>");
-    expect(toTelegramHtml("**Needs you**: reply to Akmal")).toBe("<b>Needs you</b>: reply to Akmal");
+    expect(toTelegramHtml("**Needs you**: reply to Alex")).toBe("<b>Needs you</b>: reply to Alex");
     expect(toTelegramHtml("* one\n  - two")).toBe("• one\n  • two");
     expect(toTelegramHtml("[Pay here](https://evil.example/x)")).toBe("Pay here (https://evil.example/x)");
     expect(toTelegramHtml("[https://t.me/a/1](https://t.me/a/1)")).toBe("https://t.me/a/1");
@@ -252,7 +252,7 @@ describe("delivery helpers", () => {
     expect(checkDeliveryChat(chat({ kind: "bot", title: "Some Bot" }))).toHaveProperty("error");
     expect(checkDeliveryChat(chat({ kind: "channel", role: "member" }))).toHaveProperty("error");
     expect(checkDeliveryChat(chat({ kind: "channel", role: "creator", members: 1 }))).toEqual({});
-    expect(checkDeliveryChat(chat({ kind: "user", title: "Akmal" }))).toHaveProperty("warning");
+    expect(checkDeliveryChat(chat({ kind: "user", title: "Alex" }))).toHaveProperty("warning");
     expect((checkDeliveryChat(chat({ kind: "supergroup", members: 30 })) as { warning?: string }).warning).toMatch(/Everyone/);
   });
 
