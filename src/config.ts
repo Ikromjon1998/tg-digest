@@ -69,8 +69,9 @@ login on this computer.
 Your responsibility. tg-digest is free, unofficial software, provided "as is",
 without warranty (MIT License). You use it at your own risk and are responsible for:
   • following Telegram's terms. They restrict using Telegram data to train or
-    deploy AI models. tg-digest trains nothing. On Claude Free, Pro or Max, turn
-    off "Help Improve Claude" in the privacy settings to keep chats out of training.
+    deploy AI models. tg-digest trains nothing. Turn off training on your chats in
+    your AI app: Claude: "Help Improve Claude"; ChatGPT and Codex: "Improve the
+    model for everyone"; Gemini CLI: /privacy. Local models need nothing.
   • other people's messages: use tg-digest for your own reading. For work chats or
     anything beyond personal use, data-protection law (GDPR) may apply to you.
   • the actions you approve, such as leaving chats.

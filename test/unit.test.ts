@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -264,5 +264,18 @@ describe("delivery helpers", () => {
     writeFileSync(join(dir, "config.json"), JSON.stringify({ delivery: { enabled: true, chat: { id: "-100777", title: "My Project" } } }));
     expect(store.load().delivery).toEqual({ enabled: true, chat: { id: "-100777", title: "My Project" } });
     expect(defaultConfig().delivery).toEqual({ enabled: false });
+  });
+});
+
+describe("manifests", () => {
+  const read = (p: string) => JSON.parse(readFileSync(join(__dirname, "..", p), "utf8"));
+  it("keep the same version and start the bundled server", () => {
+    const pkg = read("package.json");
+    const plugin = read(".claude-plugin/plugin.json");
+    const gemini = read("gemini-extension.json");
+    expect(plugin.version).toBe(pkg.version);
+    expect(gemini.version).toBe(pkg.version);
+    expect(gemini.mcpServers["tg-digest"]).toEqual({ command: "node", args: ["${extensionPath}/dist/tg-digest.js", "serve"], cwd: "${extensionPath}" });
+    expect(existsSync(join(__dirname, "..", gemini.contextFileName))).toBe(true);
   });
 });

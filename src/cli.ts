@@ -19,8 +19,8 @@ import { VERSION } from "./version.js";
 const store = new ConfigStore();
 
 function help(): string {
-  return `tg-digest ${VERSION}: an unofficial Telegram client for Claude. It uses the Telegram API
-with your own api_id and runs only on this computer.
+  return `tg-digest ${VERSION}: an unofficial Telegram client for Claude and other AI apps that
+support MCP. It uses the Telegram API with your own api_id and runs only on this computer.
 
 Usage: ${cliCommand("<command>")}
 

@@ -54,6 +54,8 @@ If `leave_chats` isn't available, the organizing tools are off. Tell the user to
 node "${CLAUDE_PLUGIN_ROOT}/dist/tg-digest.js" write-tools on
 ```
 
+Outside Claude Code: `npx -y github:Ikromjon1998/tg-digest write-tools on`.
+
 Mute or archive the chats the user chose for that with `mute_chats` and `archive_chats`.
 
 ## 6. Wrap up

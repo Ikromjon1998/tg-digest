@@ -90609,8 +90609,9 @@ login on this computer.
 Your responsibility. tg-digest is free, unofficial software, provided "as is",
 without warranty (MIT License). You use it at your own risk and are responsible for:
   \u2022 following Telegram's terms. They restrict using Telegram data to train or
-    deploy AI models. tg-digest trains nothing. On Claude Free, Pro or Max, turn
-    off "Help Improve Claude" in the privacy settings to keep chats out of training.
+    deploy AI models. tg-digest trains nothing. Turn off training on your chats in
+    your AI app: Claude: "Help Improve Claude"; ChatGPT and Codex: "Improve the
+    model for everyone"; Gemini CLI: /privacy. Local models need nothing.
   \u2022 other people's messages: use tg-digest for your own reading. For work chats or
     anything beyond personal use, data-protection law (GDPR) may apply to you.
   \u2022 the actions you approve, such as leaving chats.
@@ -91153,7 +91154,7 @@ function timeZoneNote() {
 }
 
 // src/version.ts
-var VERSION2 = true ? "0.5.0" : "0.0.0-dev";
+var VERSION2 = true ? "0.5.1" : "0.0.0-dev";
 
 // src/telegram.ts
 var UserFacingError = class extends Error {
@@ -92437,8 +92438,8 @@ function registerWriteTools(server, svc) {
 // src/cli.ts
 var store = new ConfigStore();
 function help() {
-  return `tg-digest ${VERSION2}: an unofficial Telegram client for Claude. It uses the Telegram API
-with your own api_id and runs only on this computer.
+  return `tg-digest ${VERSION2}: an unofficial Telegram client for Claude and other AI apps that
+support MCP. It uses the Telegram API with your own api_id and runs only on this computer.
 
 Usage: ${cliCommand("<command>")}
 

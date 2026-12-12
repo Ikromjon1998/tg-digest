@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- **Works beyond Claude.** Gemini CLI extension (`gemini extensions install https://github.com/Ikromjon1998/tg-digest`), where the skills load too. README setup for the ChatGPT desktop app and Codex, Claude Desktop, and LM Studio for local models, and which apps can't run it (ChatGPT and Gemini on the web).
+- The notice, the disclaimer and the README say how to turn off training on your chats in Claude, ChatGPT and Codex, and Gemini CLI. You don't need to accept the notice again.
+- Skills show the `npx` command when they run outside Claude Code.
+
 ## 0.5.0
 
 - **Daily digest in Telegram.** The new `send_digest` tool sends a digest Claude wrote to one chat you choose in the terminal: your Saved Messages by default, or another chat with `deliver-to`. It is off by default; turn it on with `delivery on`. Claude can't choose the chat, links are shown as plain URLs, and long digests are split into several messages.

@@ -1,6 +1,6 @@
 {
   "name": "tg-digest",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Unofficial, read-only Telegram reader for Claude (MCP server + Claude Code plugin): summarize the chats you allow, catch up on unread messages, optionally organize chats into folders. Uses the Telegram API with your own api_id.",
   "license": "MIT",
   "author": "Ikromjon Ochilov (https://github.com/Ikromjon1998)",

@@ -4,7 +4,7 @@ Ask Claude *"what did I miss on Telegram today?"* and get a digest of the chats,
 
 > **Unofficial. Use at your own risk.** tg-digest uses the Telegram API and is part of the Telegram ecosystem, but it is not made by or affiliated with Telegram or Anthropic. It is free software provided as is, without warranty, and you are responsible for using it within Telegram's terms and the law. Please read the [disclaimer](DISCLAIMER.md) before you start.
 
-tg-digest is an MCP server packaged as a Claude Code plugin. It runs on your computer and talks to Telegram directly, the way the official apps do, with your own API key.
+tg-digest is an MCP server packaged as a Claude Code plugin. It runs on your computer and talks to Telegram directly, the way the official apps do, with your own API key. It also works in the ChatGPT desktop app and Codex, in Gemini CLI, and in apps that run local models: see [Other AI apps](#other-ai-apps-chatgpt-gemini-local-models).
 
 ## What it does
 
@@ -141,28 +141,70 @@ Settings live in `config.json` next to the session:
 
 `TG_DIGEST_HOME` changes the folder. `TG_API_ID` and `TG_API_HASH` override the key from the file.
 
-## Claude Desktop and other MCP apps
+## Other AI apps: ChatGPT, Gemini, local models
 
-Without the plugin, download this repository (or just `dist/tg-digest.js`) and run `login` as above. Then add the server to `claude_desktop_config.json` (Claude Desktop → Settings → Developer → Edit Config):
+tg-digest is a standard MCP server that runs on your computer, so it works in any app that can start a local (stdio) MCP server. Log in first, as described above. In apps without the skills, just ask in your own words; the server tells the assistant how to treat messages.
+
+| App | Works? | How |
+| --- | --- | --- |
+| Claude Code | Yes | The plugin (see [Install](#install)) |
+| Claude Desktop | Yes | `claude_desktop_config.json`, below |
+| ChatGPT desktop app, Codex CLI and IDE extension | Yes | One command, or Settings → MCP servers, below |
+| Gemini CLI | Yes | Extension, below. The skills work there too |
+| LM Studio and other apps for local models | Yes | `mcp.json`, below |
+| ChatGPT and Gemini on the web or phone | No | They only connect to MCP servers on the internet, and tg-digest deliberately runs only on your computer |
+
+Keep tool approval on in every app for `allow_chats`, `leave_chats` and `send_digest`.
+
+**Claude Desktop.** Settings → Developer → Edit Config, then add to `claude_desktop_config.json`:
 
 ```json
 {
   "mcpServers": {
-    "tg-digest": {
-      "command": "node",
-      "args": ["/full/path/to/tg-digest/dist/tg-digest.js", "serve"]
-    }
+    "tg-digest": { "command": "npx", "args": ["-y", "github:Ikromjon1998/tg-digest", "serve"] }
   }
 }
 ```
 
-Any MCP client that can start a stdio server works the same way.
+**ChatGPT desktop app and Codex (OpenAI).** In a terminal:
+
+```
+codex mcp add tg-digest -- npx -y github:Ikromjon1998/tg-digest serve
+```
+
+Or in the ChatGPT desktop app: Settings → MCP servers → Add server, choose STDIO, with the command `npx` and the arguments `-y github:Ikromjon1998/tg-digest serve`. Both write the same `~/.codex/config.toml`. To run the read-only tools without asking and ask before everything else, add one line to the server's entry there:
+
+```toml
+[mcp_servers.tg-digest]
+command = "npx"
+args = ["-y", "github:Ikromjon1998/tg-digest", "serve"]
+default_tools_approval_mode = "writes"
+```
+
+**Gemini CLI.**
+
+```
+gemini extensions install https://github.com/Ikromjon1998/tg-digest
+```
+
+This adds the server, the digest and cleanup skills, and a `GEMINI.md` with the rules. Gemini CLI starts MCP servers only in folders you trust. Update with `gemini extensions update tg-digest`.
+
+**LM Studio (local models).** LM Studio 0.3.17 or later: Program → Edit `mcp.json`, and add the same `mcpServers` entry as for Claude Desktop. With a local model, your messages go nowhere except between Telegram and your computer. If a small model runs out of context, lower `max_output_chars` in `config.json`, for example to `20000`.
+
+### Turn off training on your chats
+
+| App | Setting |
+| --- | --- |
+| Claude Free, Pro, Max (also Claude Code) | Settings → Privacy → **Help Improve Claude**: off |
+| ChatGPT Free, Plus, Pro (also Codex) | Settings → Data controls → **Improve the model for everyone**: off |
+| Gemini CLI with a personal Google account | Run `/privacy` and deny permission to use your data |
+| Business plans, paid API keys, local models | Usually nothing to do: they don't train on your data by default. Check your provider's terms |
 
 ## Telegram's API terms
 
 - **Unofficial app, your own key.** Telegram requires every app to use its own `api_id`, so each user creates one (section 2.1 of the [API terms](https://core.telegram.org/api/terms)).
 - **Sponsored messages.** Apps that show channel content must support Telegram's official sponsored messages (section 3.3). When tg-digest reads a channel it includes them, clearly marked, and reports that they were shown.
-- **AI.** Section 1.5, and Telegram's [Terms of Service for Content Licensing](https://telegram.org/tos/content-licensing), prohibit using data from Telegram to train, fine-tune, or otherwise develop or deploy AI or machine-learning models. tg-digest trains nothing and stores no messages. It fetches them when you ask, for your own reading. The clauses are broad, so read them and decide for yourself. If you use Claude on a Free, Pro or Max plan, turn off **Help Improve Claude** in Claude's privacy settings so your chats aren't used for model training.
+- **AI.** Section 1.5, and Telegram's [Terms of Service for Content Licensing](https://telegram.org/tos/content-licensing), prohibit using data from Telegram to train, fine-tune, or otherwise develop or deploy AI or machine-learning models. tg-digest trains nothing and stores no messages. It fetches them when you ask, for your own reading. The clauses are broad, so read them and decide for yourself. Turn off model training on your chats in the AI app you use: see [Turn off training on your chats](#turn-off-training-on-your-chats).
 - **No spam or bulk automation.** Telegram can limit accounts that misuse the API. tg-digest only reads, plus the organizing actions you approve.
 
 ## Troubleshooting
