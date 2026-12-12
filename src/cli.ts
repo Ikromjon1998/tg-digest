@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { type ChatInfo, checkAccess, chatMatchesRef, describeChat, foldersOf, idsFromRef, resolveChat, usernameFromRef } from "./access.js";
+import { type ChatInfo, allowEntryMatches, checkAccess, chatMatchesRef, describeChat, foldersOf, idsFromRef, resolveChat, usernameFromRef } from "./access.js";
 import { CONSENT_VERSION, type Config, ConfigStore, DEFAULT_FOLDER, consentOutdated, consentText, hasConsent } from "./config.js";
 import { checkDeliveryChat } from "./deliver.js";
 import {
@@ -25,7 +25,8 @@ support MCP. It uses the Telegram API with your own api_id and runs only on this
 Usage: ${cliCommand("<command>")}
 
 Setup
-  login                    Log in to Telegram (api_id/api_hash from https://my.telegram.org, phone, code)
+  login [--force]          Log in to Telegram (api_id/api_hash from https://my.telegram.org, phone, code);
+                           --force logs in again even if a login exists
   consent [--revoke]       Read and accept (or withdraw) the notice about sharing data with your AI assistant
   logout                   End this login in Telegram and delete the saved session
   status                   Who is logged in and which chats Claude may read
@@ -187,6 +188,7 @@ async function logout(): Promise<void> {
     return;
   }
   const cfg = store.load();
+  let endedInTelegram = false;
   if (cfg.api_id && cfg.api_hash) {
     const client = createTelegramClient(store.loadSession(), cfg.api_id, cfg.api_hash);
     try {
@@ -198,14 +200,19 @@ async function logout(): Promise<void> {
         CONNECT_TIMEOUT_MS,
         UNREACHABLE,
       );
+      endedInTelegram = true;
     } catch {
-      console.log("(Couldn't reach Telegram to end the login there. Remove \"tg-digest (Claude)\" under Settings → Devices.)");
+      // Reported below.
     } finally {
       await withTimeout(client.destroy(), 5_000, "close").catch(() => undefined);
     }
   }
   store.deleteSession();
-  console.log("Logged out. The session file is deleted and the login is ended in Telegram.");
+  console.log(
+    endedInTelegram
+      ? "Logged out. The login is ended in Telegram and the session file is deleted."
+      : 'The session file is deleted, but tg-digest couldn\'t reach Telegram to end the login there. Remove "tg-digest (Claude)" under Telegram → Settings → Devices.',
+  );
 }
 
 async function status(svc: TelegramService): Promise<void> {
@@ -326,10 +333,10 @@ async function allow(svc: TelegramService, args: string[], add: boolean): Promis
   }
   store.update((c) => {
     for (const ref of refs) {
-      const target = chats.find((ch) => chatMatchesRef(ch, ref));
+      const target = chats.find((ch) => ch.id === ref) ?? chats.find((ch) => chatMatchesRef(ch, ref));
       const before = c.allow.chats.length;
       c.allow.chats = c.allow.chats.filter(
-        (entry) => entry.toLowerCase() !== ref.toLowerCase() && !(target && chatMatchesRef(target, entry)),
+        (entry) => entry.toLowerCase() !== ref.toLowerCase() && !(target && allowEntryMatches(target, entry)),
       );
       console.log(before === c.allow.chats.length ? `Not on the list: ${ref}` : `Removed: ${target ? describeChat(target) : ref}`);
     }

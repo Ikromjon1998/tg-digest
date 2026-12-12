@@ -2,7 +2,7 @@
 // and writes the licenses of every bundled package to dist/THIRD_PARTY_LICENSES.txt.
 import { build } from "esbuild";
 import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 
@@ -10,7 +10,7 @@ const result = await build({
   entryPoints: ["src/cli.ts"],
   bundle: true,
   platform: "node",
-  target: "node18",
+  target: "node20",
   format: "cjs",
   outfile: "dist/tg-digest.js",
   banner: { js: "#!/usr/bin/env node" },
@@ -46,4 +46,3 @@ writeFileSync(
 
 const size = (readFileSync("dist/tg-digest.js").length / 1024 / 1024).toFixed(2);
 console.log(`Built dist/tg-digest.js (${size} MB, ${packages.size} bundled packages) v${pkg.version}`);
-void dirname;

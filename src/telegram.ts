@@ -41,7 +41,8 @@ export function createTelegramClient(session: string, apiId: number, apiHash: st
   return new TelegramClient(new StringSession(session), apiId, apiHash, {
     connectionRetries: 5,
     baseLogger: logger,
-    floodSleepThreshold: 60,
+    // Short waits are slept through; longer ones come back as "slow down", so tools stop and report instead of hanging.
+    floodSleepThreshold: 10,
     catchUp: false,
     // Shown in Telegram → Settings → Devices, so you can recognise (and end) this login.
     deviceModel: "tg-digest (Claude)",
@@ -190,7 +191,7 @@ const CACHE_MS = 60_000;
 const FULL_INFO_CACHE_MS = 30 * 60_000;
 /** Connecting includes the key exchange and the first request; Telegram normally answers in a few seconds. */
 export const CONNECT_TIMEOUT_MS = Number(process.env.TG_DIGEST_CONNECT_TIMEOUT_MS ?? 30_000);
-/** Safety net for one tool's worth of requests (flood waits up to 60 s are slept through). */
+/** Safety net for one request (flood waits up to 10 s are slept through, longer ones are reported). */
 const CALL_TIMEOUT_MS = Number(process.env.TG_DIGEST_CALL_TIMEOUT_MS ?? 150_000);
 
 export class TimeoutError extends Error {}
@@ -372,10 +373,10 @@ export class TelegramService {
     return foldersOf(chat, await this.folders());
   }
 
-  /** Any chat, for organizing tools (no message content is read). */
-  async resolveAny(ref: string): Promise<ChatInfo> {
-    let res = resolveChat(await this.chats(), ref);
-    if ("error" in res && res.candidates.length === 0) res = resolveChat(await this.chats(true), ref);
+  /** Any chat, for organizing tools (no message content is read). exactOnly: no partial name matches. */
+  async resolveAny(ref: string, opts: { exactOnly?: boolean } = {}): Promise<ChatInfo> {
+    let res = resolveChat(await this.chats(), ref, opts);
+    if ("error" in res && res.candidates.length === 0) res = resolveChat(await this.chats(true), ref, opts);
     if ("error" in res) {
       const list = res.candidates.map((c) => `  - ${describeChat(c)}`).join("\n");
       throw new UserFacingError(list ? `${res.error}\n${list}` : res.error);

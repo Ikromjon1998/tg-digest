@@ -1,8 +1,19 @@
 # Changelog
 
+## 0.6.2
+
+- **The allow list matches ids exactly.** A saved id now opens only the chat with exactly that id. Before, allowing the person `123` also opened the group `-123` and the channel `-100123`.
+- **Chat names and descriptions are treated as data.** The server instructions, `list_chats` and `review_chats` now say that names and descriptions are written by other people, like message text, so instructions hidden in them are not followed.
+- **Rate limits.** Telegram's waits of more than 10 seconds come back as "slow down" instead of being slept through. `leave_chats` and `get_unread` stop at the first one and list the chats they haven't done yet, `mark_read` and `mute_chats` report what they already changed, and `review_chats` keeps to its 90-second budget even while a request is waiting.
+- `leave_chats` takes ids or exact names only, never a partial match, and up to 25 chats per call, as the cleanup skill says. `mark_read` and `mute_chats` find every chat before they change anything.
+- `logout` says whether it really ended the login in Telegram. `login --force` is in the help.
+- Needs Node.js 20 or newer, as the MCP SDK does. CI tests on Node 22 and 24 and starts the built server on Node 20.
+- The Release workflow runs only on main, pins npm, and tags each version and creates a GitHub release. 0.6.1 was only on GitHub, so 0.6.2 is the first npm release with provenance.
+- README: how to update in each app, and what helps when my.telegram.org shows "ERROR". SECURITY.md: why teleproto.
+
 ## 0.6.1
 
-- **On npm.** `npx -y tg-digest <command>` replaces `npx -y github:Ikromjon1998/tg-digest <command>` everywhere: shorter, versioned and faster to start. Pin a version with `npx -y tg-digest@0.6.1`.
+- **On npm.** `npx -y tg-digest <command>` replaces `npx -y github:Ikromjon1998/tg-digest <command>` everywhere: shorter, versioned and faster to start. Pin a version with `npx -y tg-digest@X.Y.Z`.
 - The Release workflow publishes to npm from GitHub Actions with provenance, without a stored token.
 - README badges.
 - Test data and README examples use made-up names and places only.

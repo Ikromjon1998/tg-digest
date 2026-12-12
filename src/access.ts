@@ -111,12 +111,23 @@ export function chatMatchesRef(chat: ChatInfo, ref: string): boolean {
   return norm(chat.title) === plain || chat.usernames.includes(plain);
 }
 
+/**
+ * Whether an allow-list entry means this chat. Entries are saved ids, so a number matches only the chat with
+ * exactly that id: allowing the person 123 must not also open the group -123 or the channel -100123.
+ * @usernames, t.me links and names typed into config.json match as in chatMatchesRef.
+ */
+export function allowEntryMatches(chat: ChatInfo, entry: string): boolean {
+  const e = entry.trim();
+  if (/^-?\d+$/.test(e)) return chat.id === e;
+  return chatMatchesRef(chat, e);
+}
+
 export type AccessDecision = { allowed: true; via: string } | { allowed: false };
 
 export function checkAccess(chat: ChatInfo, policy: AllowPolicy, folders: FolderInfo[]): AccessDecision {
   if (policy.allow_all) return { allowed: true, via: "allow_all" };
   for (const ref of policy.allow.chats) {
-    if (chatMatchesRef(chat, ref)) return { allowed: true, via: `chat "${ref}"` };
+    if (allowEntryMatches(chat, ref)) return { allowed: true, via: `chat "${ref}"` };
   }
   for (const name of policy.allow.folders) {
     const wanted = norm(name);
@@ -130,11 +141,14 @@ export function checkAccess(chat: ChatInfo, policy: AllowPolicy, folders: Folder
 export type Resolution = { chat: ChatInfo } | { error: string; candidates: ChatInfo[] };
 
 /**
- * Finds the chat the user meant: exact id/username/title first, then a unique partial title match.
+ * Finds the chat the user meant: a chat with exactly this id, then exact id/username/title, then a unique
+ * partial title match. With exactOnly (for leaving chats) partial matches are only offered as candidates.
  */
-export function resolveChat(chats: ChatInfo[], ref: string): Resolution {
+export function resolveChat(chats: ChatInfo[], ref: string, opts: { exactOnly?: boolean } = {}): Resolution {
   const r = ref.trim();
   if (!r) return { error: "No chat given.", candidates: [] };
+  const byId = chats.filter((c) => c.id === r);
+  if (byId.length === 1) return { chat: byId[0]! };
   const exact = chats.filter((c) => chatMatchesRef(c, r));
   if (exact.length === 1) return { chat: exact[0]! };
   if (exact.length > 1) {
@@ -142,6 +156,11 @@ export function resolveChat(chats: ChatInfo[], ref: string): Resolution {
   }
   const needle = norm(r.replace(/^@/, ""));
   const partial = chats.filter((c) => norm(c.title).includes(needle) || c.usernames.some((u) => u.includes(needle)));
+  if (opts.exactOnly) {
+    return partial.length
+      ? { error: `No chat is named exactly "${r}". Use the id of the chat you mean.`, candidates: partial.slice(0, 10) }
+      : { error: `No chat matches "${r}". Use an id from review_chats or list_chats.`, candidates: [] };
+  }
   if (partial.length === 1) return { chat: partial[0]! };
   if (partial.length > 1) {
     return { error: `"${r}" matches ${partial.length} chats. Use the exact title or the id.`, candidates: partial.slice(0, 10) };

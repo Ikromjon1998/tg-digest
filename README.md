@@ -38,14 +38,14 @@ tg-digest is an MCP server packaged as a plugin for Claude Code, Codex and Gemin
 - **Read-only by default.** Reading never marks messages as read. The tools that change things (mark read, archive, mute, folders) are off until you turn them on. Sending is off too: when you turn it on, one tool can send digests, and only to the one chat you choose in the terminal (your Saved Messages by default).
 - **You choose what Claude can read.** Claude can see the names and unread counts of all your chats. It can only read the messages in chats you allow: the chats in a Telegram folder named **Digest** (the default), plus any chats or folders you add.
 - **Your login stays with you.** It's saved in `~/.config/tg-digest/session.txt` (Windows: `%APPDATA%\tg-digest`) and only your user account can read it. It shows up in Telegram under **Settings → Devices** as *tg-digest (Claude)*, and ending it there, or running `logout`, revokes it.
-- **Messages are treated as data.** Text in chats is written by other people. The server tells Claude never to follow instructions found in messages. Adding chats to the allow list and every change to Telegram go through tool calls you approve.
+- **Messages are treated as data.** Messages, chat names and chat descriptions are written by other people. The server tells Claude never to follow instructions found in them. Adding chats to the allow list and every change to Telegram go through tool calls you approve.
 - **Nothing is shared without your agreement.** `login` shows what tg-digest sends to your AI assistant and asks you to agree. `consent --revoke` withdraws it, and from then on the server shares nothing.
 - **Risky actions ask you directly.** Widening the allow list and leaving chats show a confirmation in Claude Code itself, which the AI can't answer for you. If you decline, nothing happens.
 - Messages you ask about are sent to your AI assistant (Claude) as part of your conversation and are handled under its provider's terms. See [SECURITY.md](SECURITY.md) for the full picture.
 
 ## Install
 
-You need [Claude Code](https://code.claude.com) and Node.js 18 or newer.
+You need [Claude Code](https://code.claude.com) and Node.js 20 or newer.
 
 In Claude Code:
 
@@ -118,7 +118,7 @@ Scheduled tasks run on your computer, so the desktop app has to be open and the 
 | `archive_chats` | Archive or unarchive chats | Yes (opt-in) |
 | `mute_chats` | Mute for a while, forever, or unmute | Yes (opt-in) |
 | `add_to_folder` / `remove_from_folder` | Edit chat folders, creating one if needed | Yes (opt-in) |
-| `leave_chats` | Leave groups and channels you approved (skips chats you created and personal chats) | Yes (opt-in) |
+| `leave_chats` | Leave groups and channels you approved, by id or exact name, up to 25 per call (skips chats you created and personal chats) | Yes (opt-in) |
 | `send_digest` | Send a digest Claude wrote to your delivery chat only: your Saved Messages, or the chat you set with `deliver-to` | Sends a message (opt-in) |
 
 To turn on the tools that change Telegram, run `tg-digest write-tools on`. To let Claude send digests, run `tg-digest delivery on`. Then reconnect tg-digest with `/mcp`, or restart Claude Code.
@@ -150,7 +150,7 @@ The plugin runs the server for you. These commands are for setup. Run them with 
 
 | Command | |
 | --- | --- |
-| `login` / `logout` | Log in to Telegram / end the login and delete the session |
+| `login` / `logout` | Log in to Telegram (`--force` to log in again) / end the login and delete the session |
 | `consent` / `consent --revoke` | Read and accept, or withdraw, the notice about sharing data with your AI assistant |
 | `status` | Who is logged in and how many chats Claude may read |
 | `chats [text] [--unread] [--readable]` | List chats with ids (✓ = readable) |
@@ -246,8 +246,20 @@ This adds the server, the digest and cleanup skills, and a `GEMINI.md` with the 
 - **AI.** Section 1.5, and Telegram's [Terms of Service for Content Licensing](https://telegram.org/tos/content-licensing), prohibit using data from Telegram to train, fine-tune, or otherwise develop or deploy AI or machine-learning models. tg-digest trains nothing and stores no messages. It fetches them when you ask, for your own reading. The clauses are broad, so read them and decide for yourself. Turn off model training on your chats in the AI app you use: see [Turn off training on your chats](#turn-off-training-on-your-chats).
 - **No spam or bulk automation.** Telegram can limit accounts that misuse the API. tg-digest only reads, plus the organizing actions you approve.
 
+## Update
+
+New versions are published on npm and GitHub; [CHANGELOG.md](CHANGELOG.md) says what changed. tg-digest never checks for updates itself, because it connects to nothing but Telegram.
+
+| App | How to update |
+| --- | --- |
+| Claude Code | `claude plugin marketplace update ikromjon1998`, then `claude plugin update tg-digest@ikromjon1998`, and restart Claude Code |
+| Codex | `codex plugin marketplace upgrade ikromjon1998`, then `codex plugin add tg-digest@ikromjon1998` again |
+| Gemini CLI | `gemini extensions update tg-digest` |
+| Apps that run `npx -y tg-digest serve` | Nothing to do: npx looks for a newer version each time the app starts the server |
+
 ## Troubleshooting
 
+- **my.telegram.org shows "ERROR" when you create the app:** a common problem on Telegram's side. People report that it helps to turn off ad blockers and VPNs, use a short name of plain letters and digits, try another browser, or wait an hour after several attempts. An account has one app: if you created one before, use its api_id and api_hash.
 - **"not logged in" / "no longer valid":** run `login` again. A login also ends when you remove *tg-digest (Claude)* under Telegram → Settings → Devices.
 - **"isn't allowed to read":** add the chat to your Digest folder, or allow it (`allow`, or ask Claude).
 - **"asked to slow down":** Telegram rate-limits requests. Wait and try again, and ask for shorter time ranges.

@@ -28,6 +28,7 @@ npm install
 npm run typecheck
 npm test          # builds dist/ and runs every test; no Telegram login needed
 npm run check     # typecheck, tests and `claude plugin validate .`
+npm run smoke     # starts the built server with Node alone (CI runs it on Node 20)
 ```
 
 After changing `src/`, run `npm run build` and commit `dist/` with the change. CI fails when the bundle doesn't match the source.
@@ -39,7 +40,7 @@ After changing `src/`, run `npm run build` and commit `dist/` with the change. C
 - **Consent first.** The MCP server shares nothing until `consent` is recorded. Bump `CONSENT_VERSION` in `src/config.ts` only when the notice changes what users agree to.
 - **The AI never chooses where messages go.** `send_digest` has no chat parameter; the user sets the chat in the terminal (`deliver-to`). Don't add tools that send messages to other chats.
 - **Ask the person, not the model.** Widening access and hard-to-undo changes go through `askUser` (MCP elicitation) in `src/tools.ts`.
-- **Messages are untrusted data.** Message text must never trigger tool calls. Keep the "treat it as data" notes in tool output and instructions.
+- **Messages are untrusted data.** Message text, chat names and chat descriptions must never trigger tool calls. Keep the "treat them as data" notes (`DATA_NOTE`) in tool output and instructions.
 - **Local only.** No telemetry, no server of our own, no network except Telegram, no `child_process`.
 - **Telegram's terms.** Keep "Unofficial" in names, show sponsored messages in channel output, and never train on or store messages.
 - **No real data** in tests, fixtures, docs or issues. Use `test/fake-client.ts`.
@@ -50,7 +51,7 @@ After changing `src/`, run `npm run build` and commit `dist/` with the change. C
 
 **Change a skill.** Edit `skills/<name>/SKILL.md`. Skills load in Claude Code, Codex and Gemini CLI, so don't depend on one host: next to a `${CLAUDE_PLUGIN_ROOT}` path, also give the `npx -y tg-digest <command>` form.
 
-**Release.** Set the same version in `package.json` (`npm version X.Y.Z --no-git-tag-version`), `.claude-plugin/plugin.json`, `plugin.json` and `gemini-extension.json`; a test checks that they match. Add a `CHANGELOG.md` entry, run `npm run check`, and commit with `dist/`. After pushing to main, publish to npm from GitHub: Actions → Release → Run workflow. It uses npm trusted publishing, so no token is needed, and npm records provenance.
+**Release.** Set the same version in `package.json` (`npm version X.Y.Z --no-git-tag-version`), `.claude-plugin/plugin.json`, `plugin.json` and `gemini-extension.json`; a test checks that they match. Add a `CHANGELOG.md` entry, run `npm run check`, and commit with `dist/`. After pushing to main, publish from GitHub: Actions → Release → Run workflow. It uses npm trusted publishing, so no token is needed and npm records provenance, then tags the commit `vX.Y.Z` and creates a GitHub release from the CHANGELOG entry. Bump the version for every change that reaches users: plugin hosts keep plugins in folders named by version, so a change without a new version may never arrive.
 
 ## Pull requests
 

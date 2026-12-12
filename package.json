@@ -1,6 +1,6 @@
 {
   "name": "tg-digest",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Unofficial Telegram reader for AI assistants (MCP server; plugin for Claude Code, Codex and Gemini CLI): digests of the chats you allow, search and cleanup. Uses the Telegram API with your own api_id. Not affiliated with Telegram.",
   "license": "MIT",
   "author": "Ikromjon Ochilov (https://github.com/Ikromjon1998)",
@@ -38,18 +38,20 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit -p .",
     "test": "npm run build && vitest run",
-    "check": "npm run typecheck && npm test && claude plugin validate ."
+    "check": "npm run typecheck && npm test && claude plugin validate .",
+    "smoke": "node scripts/smoke.mjs"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.5.0",
     "@modelcontextprotocol/server": "^2.5.0",
     "@types/node": "^22.20.8",
+    "big-integer": "^1.6.52",
     "esbuild": "^0.28.2",
     "teleproto": "^1.236.0",
     "typescript": "~5.9",

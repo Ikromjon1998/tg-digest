@@ -24,9 +24,9 @@ Fixes go into the latest version only. tg-digest is maintained in spare time and
 
 ## Safeguards against misuse through the AI
 
-Messages are written by other people and can contain instructions meant for the AI (prompt injection). tg-digest is built so that following such instructions can do little harm:
+Messages, chat names and chat descriptions are written by other people and can contain instructions meant for the AI (prompt injection). tg-digest is built so that following such instructions can do little harm:
 
-- The server tells the assistant to treat message text as data, and every message output repeats that.
+- The server tells the assistant to treat message text, chat names and descriptions as data, and every tool output that shows them repeats that.
 - It is read-only by default. **Sending is off by default too.** After `delivery on`, `send_digest` can send only to the one chat set in the terminal (your Saved Messages unless you chose another). The AI can't choose or change that chat, and links in sent digests are shown as plain URLs, so a manipulated digest can't disguise where a link goes.
 - Message text can only be read from allowed chats. Names and unread counts of all chats are visible.
 - **Widening the allow list** (`allow_chats`) and **leaving chats** (`leave_chats`) ask you directly, in your client's confirmation dialog (MCP elicitation), outside the model's control. If the dialog fails or you decline, nothing happens. Clients that can't show the dialog fall back to their own tool approval, so don't auto-approve these two tools there.
@@ -36,9 +36,10 @@ Messages are written by other people and can contain instructions meant for the 
 ## Supply chain
 
 - `dist/tg-digest.js` bundles the source with its dependencies: [teleproto](https://github.com/sanyok12345/teleproto) for the Telegram protocol, the official MCP TypeScript SDK, and zod. Their licenses are in `dist/THIRD_PARTY_LICENSES.txt`.
+- Why teleproto and not GramJS, which it was forked from in 2025: teleproto ships the current Telegram API layer and is released often, while GramJS's latest release (2.26.22, July 2026) is still on layer 198. The trade-off is that teleproto has a single maintainer. The exact version is bundled into `dist/`, so a new teleproto version reaches users only through a commit in this repository, where the change to the bundle is visible.
 - CI rebuilds the bundle on every push and fails if it differs from the committed one.
 - `npm audit` reported no known vulnerabilities at the time of release.
-- To pin a version, name it: `npx -y tg-digest@0.6.1 login`. Versions published by the Release workflow carry npm provenance, so npm shows which commit and workflow built them.
+- To pin a version, name it: `npx -y tg-digest@X.Y.Z login`, with a version listed on [npm](https://www.npmjs.com/package/tg-digest?activeTab=versions). Versions published by the Release workflow carry npm provenance, so npm shows which commit and workflow built them, and each one has a `vX.Y.Z` tag and a GitHub release.
 
 ## Known limitations
 

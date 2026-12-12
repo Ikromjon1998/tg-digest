@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type ChatInfo, type FolderInfo, checkAccess, chatMatchesRef, folderContains, idsFromRef, resolveChat, usernameFromRef } from "../src/access.js";
+import { type ChatInfo, type FolderInfo, allowEntryMatches, checkAccess, chatMatchesRef, folderContains, idsFromRef, resolveChat, usernameFromRef } from "../src/access.js";
 import { ConfigStore, configDir, defaultConfig } from "../src/config.js";
 import { checkDeliveryChat, splitDigest, toTelegramHtml } from "../src/deliver.js";
 import { describeMedia, normalizeMessage, renderChat } from "../src/format.js";
@@ -68,6 +68,38 @@ describe("references", () => {
     const amb = resolveChat(chats, "Indie");
     expect("error" in amb && amb.candidates.length).toBe(2);
     expect("error" in resolveChat(chats, "nothing")).toBe(true);
+  });
+  it("prefers the chat with exactly the given id, and finds only exact names when asked", () => {
+    const person = chat({ id: "123456789", title: "Some Person", usernames: [], kind: "user" });
+    const group = chat({ id: "-123456789", title: "Some Group", usernames: [], kind: "group" });
+    const chats = [group, person, chat({ id: "-1002", title: "City Jobs Chat", usernames: [] })];
+    expect(resolveChat(chats, "123456789")).toEqual({ chat: person });
+    expect(resolveChat(chats, "Jobs")).toEqual({ chat: chats[2] });
+    const strict = resolveChat(chats, "Jobs", { exactOnly: true });
+    expect("error" in strict && strict.error).toMatch(/No chat is named exactly "Jobs"/);
+    expect("error" in strict && strict.candidates.map((c) => c.id)).toEqual(["-1002"]);
+    expect(resolveChat(chats, "City Jobs Chat", { exactOnly: true })).toEqual({ chat: chats[2] });
+  });
+});
+
+describe("allow-list entries", () => {
+  const person = chat({ id: "123456789", title: "Some Person", usernames: ["someone"], kind: "user" });
+  const group = chat({ id: "-123456789", title: "Some Group", usernames: [], kind: "group" });
+  const channel = chat({ id: "-100123456789", title: "Some Channel", usernames: [], kind: "channel" });
+  const policy = (chats: string[]) => ({ allow: { folders: [], chats }, allow_all: false });
+
+  it("match a saved id exactly, so allowing one person opens no group or channel", () => {
+    expect(checkAccess(person, policy(["123456789"]), []).allowed).toBe(true);
+    expect(checkAccess(group, policy(["123456789"]), []).allowed).toBe(false);
+    expect(checkAccess(channel, policy(["123456789"]), []).allowed).toBe(false);
+    expect(checkAccess(channel, policy(["-100123456789"]), []).allowed).toBe(true);
+    expect(checkAccess(person, policy(["-100123456789"]), []).allowed).toBe(false);
+  });
+  it("still accept @usernames, t.me links and names typed into config.json", () => {
+    expect(allowEntryMatches(person, "@someone")).toBe(true);
+    expect(allowEntryMatches(channel, "https://t.me/c/123456789/5")).toBe(true);
+    expect(allowEntryMatches(group, "https://t.me/c/123456789/5")).toBe(false);
+    expect(allowEntryMatches(group, "Some Group")).toBe(true);
   });
 });
 

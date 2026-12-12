@@ -1,14 +1,17 @@
 name: Release
 # Publishes the current main to npm with provenance, through npm trusted publishing (OIDC): no npm token is stored.
+# Then tags the commit vX.Y.Z and creates a GitHub release with that version's CHANGELOG entry.
 # Set up once on npmjs.com: package tg-digest → Settings → Trusted publishing → GitHub Actions,
 # user Ikromjon1998, repository tg-digest, workflow release.yml.
+# Safe to run again: a version already on npm, or a release that already exists, is skipped.
 on:
   workflow_dispatch:
 permissions:
-  contents: read
-  id-token: write
+  contents: write # the vX.Y.Z tag and the GitHub release
+  id-token: write # npm trusted publishing and provenance
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,10 +19,39 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - run: npm install -g npm@latest
+      # Pinned, because this job can publish. Trusted publishing needs npm 11.5.1 or newer.
+      - run: npm install -g npm@11.21.3
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
       - name: Committed bundle matches the source
         run: git diff --exit-code -- dist/
-      - run: npm publish
+      - name: Read the version and its CHANGELOG entry
+        id: version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          awk -v head="## $version" '$0 == head { found = 1; next } /^## / { if (found) exit } found' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "CHANGELOG.md has no entry for $version."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Publish to npm
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ -n "$(npm view "tg-digest@$VERSION" version 2>/dev/null)" ]; then
+            echo "tg-digest@$VERSION is already on npm."
+          else
+            npm publish
+          fi
+      - name: Tag and GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.version.outputs.version }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG already exists."
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "tg-digest $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
