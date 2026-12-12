@@ -211,7 +211,7 @@ codex plugin marketplace add Ikromjon1998/tg-digest
 codex plugin add tg-digest@ikromjon1998
 ```
 
-To add only the server, run `codex mcp add tg-digest -- npx -y tg-digest serve`, or in the ChatGPT desktop app open Settings → MCP servers → Add server and choose STDIO, with the command `npx` and the arguments `-y github:Ikromjon1998/tg-digest serve`. Both write the same `~/.codex/config.toml`. To run the read-only tools without asking and ask before everything else, add one line to the server's entry there:
+To add only the server, run `codex mcp add tg-digest -- npx -y tg-digest serve`, or in the ChatGPT desktop app open Settings → MCP servers → Add server and choose STDIO, with the command `npx` and the arguments `-y tg-digest serve`. Both write the same `~/.codex/config.toml`. To run the read-only tools without asking and ask before everything else, add one line to the server's entry there:
 
 ```toml
 [mcp_servers.tg-digest]

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -281,5 +281,20 @@ describe("manifests", () => {
     expect(read(".mcp.json").mcpServers["tg-digest"].args[0]).toBe("${CLAUDE_PLUGIN_ROOT}/dist/tg-digest.js");
     expect(gemini.mcpServers["tg-digest"]).toEqual({ command: "node", args: ["${extensionPath}/dist/tg-digest.js", "serve"], cwd: "${extensionPath}" });
     expect(existsSync(join(__dirname, "..", gemini.contextFileName))).toBe(true);
+  });
+
+  it("point users at the npm package, not the GitHub copy", () => {
+    const root = join(__dirname, "..");
+    const skip = new Set(["node_modules", "dist", ".git", "test", "CHANGELOG.md", "package-lock.json"]);
+    const walk = (dir: string): string[] =>
+      readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => {
+        const path = dir ? `${dir}/${e.name}` : e.name;
+        if (skip.has(e.name)) return [];
+        if (e.isDirectory()) return walk(path);
+        return /\.(md|ts|json|ya?ml)$/.test(e.name) ? [path] : [];
+      });
+    const files = walk("");
+    expect(files).toContain("README.md");
+    for (const f of files) expect(readFileSync(join(root, f), "utf8"), f).not.toMatch(/github:ikromjon1998/i);
   });
 });
