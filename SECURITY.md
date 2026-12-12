@@ -36,7 +36,7 @@ Messages are written by other people and can contain instructions meant for the 
 - `dist/tg-digest.js` bundles the source with its dependencies: [teleproto](https://github.com/sanyok12345/teleproto) for the Telegram protocol, the official MCP TypeScript SDK, and zod. Their licenses are in `dist/THIRD_PARTY_LICENSES.txt`.
 - CI rebuilds the bundle on every push and fails if it differs from the committed one.
 - `npm audit` reported no known vulnerabilities at the time of release.
-- For a fixed version, use a release tag, e.g. `npx -y github:Ikromjon1998/tg-digest#v0.3.0 login`.
+- To pin a version, add a release tag or commit to the package spec, e.g. `npx -y github:Ikromjon1998/tg-digest#<tag-or-commit> login`.
 
 ## Known limitations
 
