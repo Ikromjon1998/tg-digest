@@ -1,6 +1,10 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type ChatInfo, type FolderInfo, checkAccess, chatMatchesRef, folderContains, idsFromRef, resolveChat, usernameFromRef } from "../src/access.js";
-import { configDir, defaultConfig } from "../src/config.js";
+import { ConfigStore, configDir, defaultConfig } from "../src/config.js";
+import { checkDeliveryChat, splitDigest, toTelegramHtml } from "../src/deliver.js";
 import { describeMedia, normalizeMessage, renderChat } from "../src/format.js";
 import { chatInfoFromDialog, friendlyError } from "../src/telegram.js";
 import { parseDuration, parseTime } from "../src/time.js";
@@ -216,5 +220,49 @@ describe("misc", () => {
     expect(configDir({ TG_DIGEST_HOME: "/x" }, "linux")).toBe("/x");
     expect(configDir({ APPDATA: "C:\\Users\\i\\AppData\\Roaming" }, "win32")).toMatch(/tg-digest$/);
     expect(configDir({ XDG_CONFIG_HOME: "/cfg" }, "linux")).toBe("/cfg/tg-digest");
+  });
+});
+
+describe("delivery helpers", () => {
+  it("formats Markdown for Telegram without hiding links", () => {
+    expect(toTelegramHtml("## Title **x**")).toBe("<b>Title x</b>");
+    expect(toTelegramHtml("**Needs you**: reply to Akmal")).toBe("<b>Needs you</b>: reply to Akmal");
+    expect(toTelegramHtml("* one\n  - two")).toBe("• one\n  • two");
+    expect(toTelegramHtml("[Pay here](https://evil.example/x)")).toBe("Pay here (https://evil.example/x)");
+    expect(toTelegramHtml("[https://t.me/a/1](https://t.me/a/1)")).toBe("https://t.me/a/1");
+    expect(toTelegramHtml("a < b && c > d")).toBe("a &lt; b &amp;&amp; c &gt; d");
+    expect(toTelegramHtml("`**not bold**` and 2 ** 3")).toBe("<code>**not bold**</code> and 2 ** 3");
+    expect(toTelegramHtml('<a href="https://x">y</a>')).toBe('&lt;a href="https://x"&gt;y&lt;/a&gt;');
+  });
+
+  it("splits at line breaks and caps the number of parts", () => {
+    const text = Array.from({ length: 10 }, (_, i) => `line ${i} ${"y".repeat(20)}`).join("\n");
+    const { parts, dropped } = splitDigest(text, 70);
+    expect(dropped).toBe(0);
+    for (const p of parts) expect(p.length).toBeLessThanOrEqual(70);
+    expect(parts.join("\n")).toBe(text);
+    for (const p of splitDigest("word ".repeat(100), 50).parts) expect(p.length).toBeLessThanOrEqual(50);
+    const many = splitDigest(Array.from({ length: 50 }, () => "z".repeat(30)).join("\n"), 40, 3);
+    expect(many.parts).toHaveLength(3);
+    expect(many.dropped).toBe(47);
+  });
+
+  it("only lets the user pick chats that make sense for digests", () => {
+    expect(checkDeliveryChat(chat({ kind: "self", title: "Saved Messages" }))).toEqual({});
+    expect(checkDeliveryChat(chat({ kind: "bot", title: "Some Bot" }))).toHaveProperty("error");
+    expect(checkDeliveryChat(chat({ kind: "channel", role: "member" }))).toHaveProperty("error");
+    expect(checkDeliveryChat(chat({ kind: "channel", role: "creator", members: 1 }))).toEqual({});
+    expect(checkDeliveryChat(chat({ kind: "user", title: "Akmal" }))).toHaveProperty("warning");
+    expect((checkDeliveryChat(chat({ kind: "supergroup", members: 30 })) as { warning?: string }).warning).toMatch(/Everyone/);
+  });
+
+  it("reads delivery settings safely from config.json", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tgd-unit-"));
+    const store = new ConfigStore({ TG_DIGEST_HOME: dir });
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ delivery: { enabled: "yes", chat: { id: "@someone", title: "X" } } }));
+    expect(store.load().delivery).toEqual({ enabled: false });
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ delivery: { enabled: true, chat: { id: "-100777", title: "My Project" } } }));
+    expect(store.load().delivery).toEqual({ enabled: true, chat: { id: "-100777", title: "My Project" } });
+    expect(defaultConfig().delivery).toEqual({ enabled: false });
   });
 });

@@ -13,11 +13,12 @@ tg-digest is an MCP server packaged as a Claude Code plugin. It runs on your com
 - **Search:** "Find the meetup address in my chats."
 - **Clean up:** a report on every group and channel (description, members, unread backlog, whether you ever write there, scam/fake labels, recent posts) with a keep / mute / leave verdict. Claude leaves the ones you approve.
 - **Organize (opt-in):** sort chats into folders, archive or mute noisy ones, mark chats as read.
+- **Daily digest (opt-in):** a digest every morning in your Telegram Saved Messages, or in another chat you choose, even with Claude Code closed.
 
 ## Safety and privacy
 
 - **Runs locally.** No server in between and no telemetry. Telegram ↔ your computer ↔ Claude.
-- **Read-only by default.** Reading never marks messages as read. The tools that change things (mark read, archive, mute, folders) are off until you turn them on. There is no tool for sending messages.
+- **Read-only by default.** Reading never marks messages as read. The tools that change things (mark read, archive, mute, folders) are off until you turn them on. Sending is off too: when you turn it on, one tool can send digests, and only to the one chat you choose in the terminal (your Saved Messages by default).
 - **You choose what Claude can read.** Claude can see the names and unread counts of all your chats. It can only read the messages in chats you allow: the chats in a Telegram folder named **Digest** (the default), plus any chats or folders you add.
 - **Your login stays with you.** It's saved in `~/.config/tg-digest/session.txt` (Windows: `%APPDATA%\tg-digest`) and only your user account can read it. It shows up in Telegram under **Settings → Devices** as *tg-digest (Claude)*, and ending it there, or running `logout`, revokes it.
 - **Messages are treated as data.** Text in chats is written by other people. The server tells Claude never to follow instructions found in messages. Adding chats to the allow list and every change to Telegram go through tool calls you approve.
@@ -65,6 +66,26 @@ Talk to Claude normally:
 
 The `digest` skill tells Claude how to write a good digest. Use `/tg-digest:setup` to check the login or the allow list, `/tg-digest:organize` for folders, and `/tg-digest:cleanup` to leave chats you don't need.
 
+## Daily digest
+
+Get a digest in Telegram every morning, without opening Claude Code.
+
+1. **Turn on sending** in a terminal:
+
+   ```
+   npx -y github:Ikromjon1998/tg-digest delivery on
+   ```
+
+   Digests go to your **Saved Messages**. To use another chat, for example a private channel only you read, run `deliver-to "Chat name"` instead. Claude can send only to the chat you set here; it can't choose another one. Restart Claude Code afterwards.
+2. **Schedule it** in the Claude desktop app (version 1.1.5368 or later): open the **Code** tab, then **Scheduled** → **New task**. Under **Advanced settings**, turn on **Only on this computer** and pick any folder. Choose **Daily** and a time, and write instructions like:
+
+   ```
+   Write a digest of my unread Telegram messages with /tg-digest:digest and send it with send_digest. Don't change anything in Telegram.
+   ```
+3. Click **Run now** once and choose "always allow" for the tg-digest tools the digest uses, so later runs don't stop to ask.
+
+Scheduled tasks run on your computer, so the desktop app has to be open and the computer awake. If the computer was asleep at the scheduled time, the task runs once when it wakes up. For unattended runs, keep the organizing tools off (`write-tools off`) and always-allow only the tools the digest needs.
+
 ## Tools
 
 | Tool | What it does | Changes Telegram? |
@@ -81,8 +102,9 @@ The `digest` skill tells Claude how to write a good digest. Use `/tg-digest:setu
 | `mute_chats` | Mute for a while, forever, or unmute | Yes (opt-in) |
 | `add_to_folder` / `remove_from_folder` | Edit chat folders, creating one if needed | Yes (opt-in) |
 | `leave_chats` | Leave groups and channels you approved (skips chats you created and personal chats) | Yes (opt-in) |
+| `send_digest` | Send a digest Claude wrote to your delivery chat only: your Saved Messages, or the chat you set with `deliver-to` | Sends a message (opt-in) |
 
-To turn on the tools that change Telegram, run `tg-digest write-tools on`. Then reconnect tg-digest with `/mcp`, or restart Claude Code.
+To turn on the tools that change Telegram, run `tg-digest write-tools on`. To let Claude send digests, run `tg-digest delivery on`. Then reconnect tg-digest with `/mcp`, or restart Claude Code.
 
 ## Command line
 
@@ -99,6 +121,8 @@ The plugin runs the server for you. These commands are for setup. Run them with 
 | `disallow …` | Remove from the allow list |
 | `allow-all on\|off` | Let Claude read every chat (off by default) |
 | `write-tools on\|off` | Turn the organizing tools (including leaving chats) on or off (off by default) |
+| `delivery on\|off` | Let Claude send digests, only to your delivery chat (off by default) |
+| `deliver-to me\|<chat>` | Choose the delivery chat: `me` is your Saved Messages (the default). Asks before choosing a chat other people can read |
 | `config` | Show the settings file |
 
 Settings live in `config.json` next to the session:
@@ -110,7 +134,8 @@ Settings live in `config.json` next to the session:
   "allow": { "folders": ["Digest"], "chats": ["-1001234567890", "@somechannel"] },
   "allow_all": false,
   "write_tools": false,
-  "max_output_chars": 50000
+  "max_output_chars": 50000,
+  "delivery": { "enabled": false }
 }
 ```
 

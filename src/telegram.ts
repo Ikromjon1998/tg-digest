@@ -592,6 +592,34 @@ export class TelegramService {
     this.invalidate();
   }
 
+  // ---- Delivery (send_digest, only registered when delivery is on) ----
+
+  /**
+   * Sends already formatted parts (Telegram HTML) to the delivery chat: the user's Saved Messages when
+   * `target` is undefined, otherwise the chat with that id. Link previews are off.
+   */
+  async deliver(target: { id: string; title: string } | undefined, htmlParts: string[]): Promise<{ title: string; sent: number }> {
+    let peer: Api.TypeInputPeer | string = "me";
+    let title = "your Saved Messages";
+    if (target) {
+      const find = (list: ChatInfo[]) => list.find((c) => c.id === target.id);
+      const chat = find(await this.chats()) ?? find(await this.chats(true));
+      if (!chat) {
+        throw new UserFacingError(
+          `The delivery chat "${target.title}" (id ${target.id}) is no longer in the user's chat list. They can choose a chat again in a terminal: ${cliCommand("deliver-to <chat>")}`,
+        );
+      }
+      peer = this.inputOf(chat);
+      title = `"${chat.title}"`;
+    }
+    let sent = 0;
+    for (const message of htmlParts) {
+      await this.call((c) => c.sendMessage(peer, { message, parseMode: "html", linkPreview: false }));
+      sent++;
+    }
+    return { title, sent };
+  }
+
   // ---- Organizing (only registered when write_tools is on) ----
 
   async markRead(chat: ChatInfo): Promise<void> {

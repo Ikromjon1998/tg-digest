@@ -27,7 +27,7 @@ Fixes go into the latest version only. tg-digest is maintained in spare time and
 Messages are written by other people and can contain instructions meant for the AI (prompt injection). tg-digest is built so that following such instructions can do little harm:
 
 - The server tells the assistant to treat message text as data, and every message output repeats that.
-- It is read-only by default, and **no tool sends messages**.
+- It is read-only by default. **Sending is off by default too.** After `delivery on`, `send_digest` can send only to the one chat set in the terminal (your Saved Messages unless you chose another). The AI can't choose or change that chat, and links in sent digests are shown as plain URLs, so a manipulated digest can't disguise where a link goes.
 - Message text can only be read from allowed chats. Names and unread counts of all chats are visible.
 - **Widening the allow list** (`allow_chats`) and **leaving chats** (`leave_chats`) ask you directly, in your client's confirmation dialog (MCP elicitation), outside the model's control. If the dialog fails or you decline, nothing happens. Clients that can't show the dialog fall back to their own tool approval, so don't auto-approve these two tools there.
 - Tools that change Telegram (mark read, archive, mute, folders, leave) exist only after `write-tools on`.
@@ -43,4 +43,5 @@ Messages are written by other people and can contain instructions meant for the 
 ## Known limitations
 
 - Telegram's API terms (section 1.5) and its Terms of Service for Content Licensing restrict using Telegram data to train or deploy AI models. tg-digest trains nothing and stores no messages, but the clauses are broad. See [DISCLAIMER.md](DISCLAIMER.md).
+- `send_digest` sends whatever the assistant wrote. If a message in your chats manipulated the assistant, that text lands in your delivery chat. Use a chat only you read, and treat links in digests as carefully as links in the chats themselves.
 - The confirmation dialog is tested with 2025-revision MCP clients (what Claude Code uses today). The path for 2026-07-28-revision clients follows the MCP SDK's documented flow but hasn't been tested with a real client yet. It refuses rather than acts if anything goes wrong.

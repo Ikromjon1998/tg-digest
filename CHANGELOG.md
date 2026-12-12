@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- **Daily digest in Telegram.** The new `send_digest` tool sends a digest Claude wrote to one chat you choose in the terminal: your Saved Messages by default, or another chat with `deliver-to`. It is off by default; turn it on with `delivery on`. Claude can't choose the chat, links are shown as plain URLs, and long digests are split into several messages.
+- `deliver-to` refuses bots and channels you don't manage, and asks before choosing a chat other people can read.
+- README: how to get a digest every morning with a scheduled task in the Claude desktop app. `status` shows where digests go.
+
 ## 0.4.0
 
 - **Updated notice.** The consent notice now also says that tg-digest is provided as is, without warranty, and what you are responsible for: Telegram's terms (including turning off model training on your chats), other people's messages, and the actions you approve. It links to the new [DISCLAIMER.md](DISCLAIMER.md). Everyone is asked to accept it once more: run `consent`. Until then the server shares nothing and says why.

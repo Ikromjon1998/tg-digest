@@ -69,7 +69,7 @@ Never post personal data in issues, pull requests, tests or screenshots: names, 
 - **QR-code login**, so no login code has to be typed.
 - **Windows:** restrict access to the session file with ACLs.
 - A tool for **"everything from the last 24 hours"**, including chats already read.
-- **Scheduled daily digests.**
+- **Daily digests without the desktop app:** a cron or launchd recipe, or a built-in command that also works with a local model.
 - **Translations** of the skills and docs.
 - **Integration tests** against Telegram's test servers.
 

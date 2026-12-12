@@ -409,6 +409,84 @@ describe("consent", () => {
   });
 });
 
+describe("send_digest", () => {
+  const digest =
+    "# Telegram, 12 Dec\n\n**Needs you**\n- Bekzod asks you to review his PR\n\n## Uzbek Devs Berlin\n" +
+    "- Meetup on Saturday: [details](https://t.me/uzdevs_berlin/100)\n- <script>alert(1)</script> & `npm test`";
+
+  it("isn't there unless delivery is on", async () => {
+    const { client } = await setup();
+    expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("send_digest");
+  });
+
+  it("takes only the text, so the AI can't choose the chat", async () => {
+    const { client } = await setup({ config: { delivery: { enabled: true } } });
+    const tool = (await client.listTools()).tools.find((t) => t.name === "send_digest");
+    expect(tool).toBeDefined();
+    expect(Object.keys((tool!.inputSchema as any).properties)).toEqual(["text"]);
+    expect(tool!.annotations?.readOnlyHint).toBe(false);
+    expect(tool!.description).toMatch(/Saved Messages/);
+  });
+
+  it("sends to Saved Messages by default, formatted and escaped", async () => {
+    const { call, fake } = await setup({ config: { delivery: { enabled: true } } });
+    const r = await call("send_digest", { text: digest });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/Sent the digest to your Saved Messages as 1 message\./);
+    expect(fake.sent).toHaveLength(1);
+    const m = fake.sent[0]!;
+    expect(m.chat).toBe("me");
+    expect(m.params).toMatchObject({ parseMode: "html", linkPreview: false });
+    expect(m.message).toContain("<b>Telegram, 12 Dec</b>");
+    expect(m.message).toContain("<b>Needs you</b>");
+    expect(m.message).toContain("• Bekzod asks you to review his PR");
+    expect(m.message).toContain("details (https://t.me/uzdevs_berlin/100)");
+    expect(m.message).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &amp; <code>npm test</code>");
+    expect(m.message).not.toMatch(/<a |<script>/);
+  });
+
+  it("sends only to the chat chosen in the terminal", async () => {
+    const { call, fake } = await setup({ config: { delivery: { enabled: true, chat: { id: "-100777", title: "My Project" } } } });
+    const r = await call("send_digest", { text: "hello" });
+    expect(r.text).toMatch(/Sent the digest to "My Project"/);
+    expect(fake.sent.map((s) => s.chat)).toEqual(["-100777"]);
+  });
+
+  it("splits long digests into messages Telegram accepts", async () => {
+    const { call, fake } = await setup({ config: { delivery: { enabled: true } } });
+    const long = Array.from({ length: 300 }, (_, i) => `- item ${i}: ${"x".repeat(40)}`).join("\n");
+    const r = await call("send_digest", { text: long });
+    expect(r.isError).toBe(false);
+    expect(fake.sent.length).toBeGreaterThan(1);
+    for (const s of fake.sent) expect(s.message.length).toBeLessThanOrEqual(4096);
+    expect(fake.sent.map((s) => s.message).join("\n")).toContain("item 299");
+  });
+
+  it("stops when delivery was turned off after start, or the chat is gone", async () => {
+    const off = await setup({ config: { delivery: { enabled: true } } });
+    off.store.update((c) => {
+      c.delivery.enabled = false;
+    });
+    const r1 = await off.call("send_digest", { text: "hi" });
+    expect(r1.isError).toBe(true);
+    expect(r1.text).toMatch(/turned off[\s\S]*delivery on/);
+    expect(off.fake.sent).toHaveLength(0);
+
+    const gone = await setup({ config: { delivery: { enabled: true, chat: { id: "-100999", title: "Old" } } } });
+    const r2 = await gone.call("send_digest", { text: "hi" });
+    expect(r2.isError).toBe(true);
+    expect(r2.text).toMatch(/no longer in the user's chat list[\s\S]*deliver-to/);
+    expect(gone.fake.sent).toHaveLength(0);
+  });
+
+  it("needs consent like every other tool", async () => {
+    const { call, fake } = await setup({ consent: false, config: { delivery: { enabled: true } } });
+    const r = await call("send_digest", { text: "hi" });
+    expect(r.isError).toBe(true);
+    expect(fake.sent).toHaveLength(0);
+  });
+});
+
 describe("direct confirmation (MCP elicitation)", () => {
   it("leaves chats only after the person confirms the exact list", async () => {
     const { call, fake, prompts } = await setup({ config: { write_tools: true }, elicit: () => ({ action: "accept", content: { confirm: true } }) });

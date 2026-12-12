@@ -21,6 +21,15 @@ export interface Config {
   /** Upper bound for the text one tool call returns. */
   max_output_chars: number;
   /**
+   * Sending digests to Telegram (the send_digest tool). Off by default. The chat is chosen here, in the
+   * terminal, and never by the AI.
+   */
+  delivery: {
+    enabled: boolean;
+    /** Marked id and title of the delivery chat. Absent means the user's own Saved Messages. */
+    chat?: { id: string; title: string };
+  };
+  /**
    * The account owner's agreement that Telegram data may be sent to the AI assistant tg-digest is used with.
    * Recorded by `login` or `consent`; without it the MCP server shares nothing.
    */
@@ -78,6 +87,7 @@ export function defaultConfig(): Config {
     allow_all: false,
     write_tools: false,
     max_output_chars: 50_000,
+    delivery: { enabled: false },
   };
 }
 
@@ -107,8 +117,19 @@ function normalize(raw: unknown): Config {
     write_tools: r.write_tools === true,
     max_output_chars:
       typeof r.max_output_chars === "number" && r.max_output_chars >= 2_000 ? Math.floor(r.max_output_chars) : base.max_output_chars,
+    delivery: normalizeDelivery(r.delivery),
     consent: normalizeConsent(r.consent),
   };
+}
+
+function normalizeDelivery(v: unknown): Config["delivery"] {
+  const d = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const c = (d.chat && typeof d.chat === "object" ? d.chat : {}) as Record<string, unknown>;
+  const chat =
+    typeof c.id === "string" && /^-?\d+$/.test(c.id.trim())
+      ? { id: c.id.trim(), title: typeof c.title === "string" && c.title.trim() ? c.title.trim() : c.id.trim() }
+      : undefined;
+  return chat ? { enabled: d.enabled === true, chat } : { enabled: d.enabled === true };
 }
 
 function normalizeConsent(v: unknown): Config["consent"] {

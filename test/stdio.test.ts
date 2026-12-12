@@ -40,4 +40,12 @@ describe("built server over stdio", () => {
     expect((await client.listTools()).tools).toHaveLength(14);
     await client.close();
   }, 20_000);
+
+  it("adds send_digest only when delivery is on", async () => {
+    const client = await start({ delivery: { enabled: true }, write_tools: true });
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).toContain("send_digest");
+    expect(names).toHaveLength(15);
+    await client.close();
+  }, 20_000);
 });

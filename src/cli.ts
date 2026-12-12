@@ -1,7 +1,8 @@
 import { createInterface } from "node:readline";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { type ChatInfo, checkAccess, chatMatchesRef, describeChat, foldersOf, idsFromRef, resolveChat, usernameFromRef } from "./access.js";
-import { CONSENT_VERSION, ConfigStore, DEFAULT_FOLDER, consentOutdated, consentText, hasConsent } from "./config.js";
+import { CONSENT_VERSION, type Config, ConfigStore, DEFAULT_FOLDER, consentOutdated, consentText, hasConsent } from "./config.js";
+import { checkDeliveryChat } from "./deliver.js";
 import {
   CONNECT_TIMEOUT_MS,
   TelegramService,
@@ -38,6 +39,10 @@ Choose what Claude may read (names and unread counts are always visible, message
   allow-all on|off         Allow every chat (off by default)
   write-tools on|off       Tools that change Telegram: mark read, archive, mute, folders (off by default)
   config                   Show the settings file and allow list
+
+Send digests to Telegram (off by default)
+  delivery on|off          Let Claude send digests, only to the chat you choose here
+  deliver-to me|<chat>     Choose that chat: me = your Saved Messages (the default)
 
   serve                    Run the MCP server on stdio (Claude starts this itself)
   help | version
@@ -224,6 +229,7 @@ async function status(svc: TelegramService): Promise<void> {
     console.log(`          Folder${missing.length > 1 ? "s" : ""} not found in Telegram: ${missing.map((m) => `"${m}"`).join(", ")}`);
   }
   console.log(`Writes:   ${cfg.write_tools ? "on (mark read, archive, mute, folders, leave chats)" : "off"}`);
+  console.log(`Delivery: ${cfg.delivery.enabled ? `on, digests go to ${deliveryTarget(cfg)}` : "off"}`);
   const consentState = hasConsent(cfg)
     ? `given on ${cfg.consent!.accepted_at.slice(0, 10)}`
     : consentOutdated(cfg)
@@ -339,6 +345,49 @@ function toggle(key: "allow_all" | "write_tools", value: string | undefined): vo
   console.log(`${label}: ${value}. Restart Claude (or reconnect the tg-digest MCP server) for this to take effect.`);
 }
 
+const RESTART = "Restart Claude (or reconnect the tg-digest MCP server) for this to take effect.";
+
+const deliveryTarget = (cfg: Config) => (cfg.delivery.chat ? `"${cfg.delivery.chat.title}"` : "your Saved Messages");
+
+function delivery(value: string | undefined): void {
+  if (value !== "on" && value !== "off") throw new UserFacingError(`Use "on" or "off".`);
+  const cfg = store.update((c) => {
+    c.delivery.enabled = value === "on";
+  });
+  console.log(
+    value === "on"
+      ? `Sending digests: on. Claude can send digests only to ${deliveryTarget(cfg)}. Choose another chat with: ${cliCommand("deliver-to <chat>")}`
+      : "Sending digests: off.",
+  );
+  console.log(RESTART);
+}
+
+async function deliverTo(svc: TelegramService, args: string[]): Promise<void> {
+  const ref = args.join(" ").trim();
+  if (!ref) throw new UserFacingError(`Name a chat (id, @username, t.me link or name), or "me" for your Saved Messages.`);
+  let target: { id: string; title: string } | undefined;
+  if (!/^(me|self|saved( messages)?)$/i.test(ref)) {
+    const chat = await svc.resolveAny(ref);
+    const check = checkDeliveryChat(chat);
+    if ("error" in check) throw new UserFacingError(`Digests can't go to "${chat.title}": ${check.error}`);
+    if (check.warning) {
+      requireTty(`deliver-to ${ref}`);
+      console.log(check.warning);
+      const answer = (await ask('Send digests there? Type "yes" to confirm: ')).toLowerCase();
+      if (answer !== "yes" && answer !== "y") {
+        console.log("Nothing changed.");
+        return;
+      }
+    }
+    if (chat.kind !== "self") target = { id: chat.id, title: chat.title };
+  }
+  const cfg = store.update((c) => {
+    c.delivery = target ? { enabled: true, chat: target } : { enabled: true };
+  });
+  console.log(`Digests go to ${deliveryTarget(cfg)}. Sending digests: on.`);
+  console.log(RESTART);
+}
+
 function showConfig(): void {
   const stored = store.loadStored();
   const safe = { ...stored, api_hash: stored.api_hash ? `${stored.api_hash.slice(0, 4)}…` : undefined };
@@ -427,6 +476,12 @@ export async function main(argv: string[]): Promise<number> {
         break;
       case "write-tools":
         toggle("write_tools", args[0]);
+        break;
+      case "delivery":
+        delivery(args[0]);
+        break;
+      case "deliver-to":
+        await deliverTo(svc, args);
         break;
       case "config":
         showConfig();

@@ -292,6 +292,13 @@ export class FakeClient {
     }
     return true;
   }
+  sent: Array<{ chat: string; message: string; params: Any }> = [];
+  async sendMessage(entity: Any, params: Any) {
+    const chat = this.chatIdOf(entity);
+    this.calls.push({ method: "sendMessage", args: { chat, params } });
+    this.sent.push({ chat, message: params.message, params });
+    return { className: "Message", id: 5000 + this.sent.length };
+  }
   async markAsRead(entity: Any, message: Any, params: Any) {
     this.calls.push({ method: "markAsRead", args: { chat: this.chatIdOf(entity), message, params } });
     return true;
