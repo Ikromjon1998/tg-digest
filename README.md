@@ -1,5 +1,7 @@
 # tg-digest
 
+[![npm](https://img.shields.io/npm/v/tg-digest)](https://www.npmjs.com/package/tg-digest) [![CI](https://github.com/Ikromjon1998/tg-digest/actions/workflows/ci.yml/badge.svg)](https://github.com/Ikromjon1998/tg-digest/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 Ask Claude *"what did I miss on Telegram today?"* and get a digest of the chats, groups and channels you choose: what needs your reply, what was decided, and links to the key messages.
 
 > **Unofficial. Use at your own risk.** tg-digest uses the Telegram API and is part of the Telegram ecosystem, but it is not made by or affiliated with Telegram or Anthropic. It is free software provided as is, without warranty, and you are responsible for using it within Telegram's terms and the law. Please read the [disclaimer](DISCLAIMER.md) before you start.
@@ -17,7 +19,7 @@ tg-digest is an MCP server packaged as a plugin for Claude Code, Codex and Gemin
    | Gemini CLI | `gemini extensions install https://github.com/Ikromjon1998/tg-digest` |
    | Claude Desktop, ChatGPT desktop app, LM Studio | See [Other AI apps](#other-ai-apps-chatgpt-gemini-local-models) |
 
-2. **Log in once** in a terminal: `npx -y github:Ikromjon1998/tg-digest login`. You need an api_id and api_hash from [my.telegram.org](https://my.telegram.org); [Log in](#log-in-once) explains how.
+2. **Log in once** in a terminal: `npx -y tg-digest login`. You need an api_id and api_hash from [my.telegram.org](https://my.telegram.org); [Log in](#log-in-once) explains how.
 3. **Choose what Claude may read:** in Telegram, put the chats you want summarized into a folder named **Digest**.
 4. **Restart your AI app** and ask: *"What did I miss on Telegram today?"*
 
@@ -60,12 +62,12 @@ Or from a terminal: `claude plugin marketplace add Ikromjon1998/tg-digest`, then
 2. **Log in in a terminal.** Run `/tg-digest:setup` in Claude Code: it prints the exact command for your machine. Or run:
 
    ```
-   npx -y github:Ikromjon1998/tg-digest login
+   npx -y tg-digest login
    ```
 
    First it shows what tg-digest will share with your AI assistant and asks you to agree. Then it asks for the api_id, the api_hash, your phone number, the code Telegram sends to your app, and your two-step verification password if you set one. Type these into the terminal, never into a chat.
 
-   If you used tg-digest before version 0.4, run `npx -y github:Ikromjon1998/tg-digest consent` once: the notice changed, and the server shares nothing until you accept the new version.
+   If you used tg-digest before version 0.4, run `npx -y tg-digest consent` once: the notice changed, and the server shares nothing until you accept the new version.
 3. **Choose what Claude may read.** In Telegram, create a folder named **Digest** and add the chats you want summarized. Or allow chats by name with `tg-digest allow "Chat name"`, or just ask Claude to allow a chat.
 
 ## Use it
@@ -88,7 +90,7 @@ Get a digest in Telegram every morning, without opening Claude Code.
 1. **Turn on sending** in a terminal:
 
    ```
-   npx -y github:Ikromjon1998/tg-digest delivery on
+   npx -y tg-digest delivery on
    ```
 
    Digests go to your **Saved Messages**. To use another chat, for example a private channel only you read, run `deliver-to "Chat name"` instead. Claude can send only to the chat you set here; it can't choose another one. Restart Claude Code afterwards.
@@ -144,7 +146,7 @@ Add `"mcp__plugin_tg-digest_tg-digest__send_digest"` too if scheduled digests sh
 
 ## Command line
 
-The plugin runs the server for you. These commands are for setup. Run them with `npx -y github:Ikromjon1998/tg-digest <command>`, or with `node <path-to>/dist/tg-digest.js <command>`.
+The plugin runs the server for you. These commands are for setup. Run them with `npx -y tg-digest <command>`, or with `node <path-to>/dist/tg-digest.js <command>`.
 
 | Command | |
 | --- | --- |
@@ -197,7 +199,7 @@ Keep tool approval on in every app for `allow_chats`, `leave_chats` and `send_di
 ```json
 {
   "mcpServers": {
-    "tg-digest": { "command": "npx", "args": ["-y", "github:Ikromjon1998/tg-digest", "serve"] }
+    "tg-digest": { "command": "npx", "args": ["-y", "tg-digest", "serve"] }
   }
 }
 ```
@@ -209,12 +211,12 @@ codex plugin marketplace add Ikromjon1998/tg-digest
 codex plugin add tg-digest@ikromjon1998
 ```
 
-To add only the server, run `codex mcp add tg-digest -- npx -y github:Ikromjon1998/tg-digest serve`, or in the ChatGPT desktop app open Settings → MCP servers → Add server and choose STDIO, with the command `npx` and the arguments `-y github:Ikromjon1998/tg-digest serve`. Both write the same `~/.codex/config.toml`. To run the read-only tools without asking and ask before everything else, add one line to the server's entry there:
+To add only the server, run `codex mcp add tg-digest -- npx -y tg-digest serve`, or in the ChatGPT desktop app open Settings → MCP servers → Add server and choose STDIO, with the command `npx` and the arguments `-y github:Ikromjon1998/tg-digest serve`. Both write the same `~/.codex/config.toml`. To run the read-only tools without asking and ask before everything else, add one line to the server's entry there:
 
 ```toml
 [mcp_servers.tg-digest]
 command = "npx"
-args = ["-y", "github:Ikromjon1998/tg-digest", "serve"]
+args = ["-y", "tg-digest", "serve"]
 default_tools_approval_mode = "writes"
 ```
 

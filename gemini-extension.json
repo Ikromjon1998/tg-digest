@@ -1,6 +1,6 @@
 {
   "name": "tg-digest",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Unofficial Telegram reader: digests, search and cleanup of the chats you allow. Not affiliated with Telegram or Google.",
   "mcpServers": {
     "tg-digest": {

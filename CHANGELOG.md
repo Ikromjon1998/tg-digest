@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+- **On npm.** `npx -y tg-digest <command>` replaces `npx -y github:Ikromjon1998/tg-digest <command>` everywhere: shorter, versioned and faster to start. Pin a version with `npx -y tg-digest@0.6.1`.
+- The Release workflow publishes to npm from GitHub Actions with provenance, without a stored token.
+- README badges.
+
 ## 0.6.0
 
 - **Codex plugin.** `codex plugin marketplace add Ikromjon1998/tg-digest`, then `codex plugin add tg-digest@ikromjon1998`: the server and the skills, in the portable Agent Plugins format (`plugin.json`, `mcp.json`).

@@ -91154,7 +91154,7 @@ function timeZoneNote() {
 }
 
 // src/version.ts
-var VERSION2 = true ? "0.6.0" : "0.0.0-dev";
+var VERSION2 = true ? "0.6.1" : "0.0.0-dev";
 
 // src/telegram.ts
 var UserFacingError = class extends Error {
@@ -91164,7 +91164,7 @@ function cliCommand(args) {
   const script = process.argv[1];
   const viaNpx = script && /[\\/]_npx[\\/]/.test(script);
   if (script && !viaNpx && /tg-digest(\.c?js)?$/.test(script)) return `node "${script}" ${args}`;
-  return `npx -y github:Ikromjon1998/tg-digest ${args}`;
+  return `npx -y tg-digest ${args}`;
 }
 var loginCommand = () => cliCommand("login");
 function createTelegramClient(session, apiId, apiHash) {

@@ -48,9 +48,9 @@ After changing `src/`, run `npm run build` and commit `dist/` with the change. C
 
 **Add a tool.** Register it in `src/tools.ts` with a zod `inputSchema`, MCP `annotations` (`readOnlyHint`, `destructiveHint`) and `run()` for errors. Put Telegram calls in `TelegramService`. Add tests to `test/tools.test.ts` and update the tool counts in `test/stdio.test.ts`. Document it in the README's Tools table and, if users need guidance, in a skill.
 
-**Change a skill.** Edit `skills/<name>/SKILL.md`. Skills load in Claude Code, Codex and Gemini CLI, so don't depend on one host: next to a `${CLAUDE_PLUGIN_ROOT}` path, also give the `npx -y github:Ikromjon1998/tg-digest <command>` form.
+**Change a skill.** Edit `skills/<name>/SKILL.md`. Skills load in Claude Code, Codex and Gemini CLI, so don't depend on one host: next to a `${CLAUDE_PLUGIN_ROOT}` path, also give the `npx -y tg-digest <command>` form.
 
-**Release.** Set the same version in `package.json` (`npm version X.Y.Z --no-git-tag-version`), `.claude-plugin/plugin.json`, `plugin.json` and `gemini-extension.json`; a test checks that they match. Add a `CHANGELOG.md` entry, run `npm run check`, and commit with `dist/`.
+**Release.** Set the same version in `package.json` (`npm version X.Y.Z --no-git-tag-version`), `.claude-plugin/plugin.json`, `plugin.json` and `gemini-extension.json`; a test checks that they match. Add a `CHANGELOG.md` entry, run `npm run check`, and commit with `dist/`. After pushing to main, publish to npm from GitHub: Actions → Release → Run workflow. It uses npm trusted publishing, so no token is needed, and npm records provenance.
 
 ## Pull requests
 

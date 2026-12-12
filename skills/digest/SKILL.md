@@ -42,7 +42,7 @@ When the user asks for the digest in Telegram, or the instructions of a schedule
   node "${CLAUDE_PLUGIN_ROOT}/dist/tg-digest.js" delivery on
   ```
 
-  Outside Claude Code: `npx -y github:Ikromjon1998/tg-digest delivery on`. `deliver-to "Chat name"` picks another chat; `deliver-to me` goes back to Saved Messages.
+  Outside Claude Code: `npx -y tg-digest delivery on`. `deliver-to "Chat name"` picks another chat; `deliver-to me` goes back to Saved Messages.
 
 In a scheduled run nobody is watching: don't ask questions, don't change anything in Telegram, and if something fails, put what failed in the digest and still send it.
 
@@ -57,4 +57,4 @@ In a scheduled run nobody is watching: don't ask questions, don't change anythin
   node "${CLAUDE_PLUGIN_ROOT}/dist/tg-digest.js" login
   ```
 
-  Outside Claude Code: `npx -y github:Ikromjon1998/tg-digest login`. Never ask the user to paste a login code or password into the chat.
+  Outside Claude Code: `npx -y tg-digest login`. Never ask the user to paste a login code or password into the chat.

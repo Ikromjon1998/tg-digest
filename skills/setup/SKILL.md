@@ -11,7 +11,7 @@ The command-line tool is:
 node "${CLAUDE_PLUGIN_ROOT}/dist/tg-digest.js" <command>
 ```
 
-Outside Claude Code (for example in Gemini CLI or Codex) that path isn't set: use `npx -y github:Ikromjon1998/tg-digest <command>`, or the exact command that tg-digest's own messages show.
+Outside Claude Code (for example in Gemini CLI or Codex) that path isn't set: use `npx -y tg-digest <command>`, or the exact command that tg-digest's own messages show.
 
 ## 1. Check the current state
 
