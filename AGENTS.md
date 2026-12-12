@@ -51,7 +51,7 @@ After changing `src/`, run `npm run build` and commit `dist/` with the change. C
 
 **Change a skill.** Edit `skills/<name>/SKILL.md`. Skills load in Claude Code, Codex and Gemini CLI, so don't depend on one host: next to a `${CLAUDE_PLUGIN_ROOT}` path, also give the `npx -y tg-digest <command>` form.
 
-**Release.** Set the same version in `package.json` (`npm version X.Y.Z --no-git-tag-version`), `.claude-plugin/plugin.json`, `plugin.json` and `gemini-extension.json`; a test checks that they match. Add a `CHANGELOG.md` entry, run `npm run check`, and commit with `dist/`. After pushing to main, publish from GitHub: Actions → Release → Run workflow. It uses npm trusted publishing, so no token is needed and npm records provenance, then tags the commit `vX.Y.Z` and creates a GitHub release from the CHANGELOG entry. Bump the version for every change that reaches users: plugin hosts keep plugins in folders named by version, so a change without a new version may never arrive.
+**Release.** Set the same version in `package.json` (`npm version X.Y.Z --no-git-tag-version`), `.claude-plugin/plugin.json`, `plugin.json` and `gemini-extension.json`; a test checks that they match. Add a `CHANGELOG.md` entry, run `npm run check`, and commit with `dist/`. After pushing to main, release from GitHub: Actions → Release → Run workflow. It stages the version on npm through trusted publishing (no token, with provenance), then tags the commit `vX.Y.Z` and creates a GitHub release from the CHANGELOG entry. The version goes live when the maintainer approves it on npmjs.com with 2FA. Bump the version for every change that reaches users: plugin hosts keep plugins in folders named by version, so a change without a new version may never arrive.
 
 ## Pull requests
 

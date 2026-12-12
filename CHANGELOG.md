@@ -8,7 +8,7 @@
 - `leave_chats` takes ids or exact names only, never a partial match, and up to 25 chats per call, as the cleanup skill says. `mark_read` and `mute_chats` find every chat before they change anything.
 - `logout` says whether it really ended the login in Telegram. `login --force` is in the help.
 - Needs Node.js 20 or newer, as the MCP SDK does. CI tests on Node 22 and 24 and starts the built server on Node 20.
-- The Release workflow runs only on main, pins npm, and tags each version and creates a GitHub release. 0.6.1 was only on GitHub, so 0.6.2 is the first npm release with provenance.
+- The Release workflow runs only on main, pins npm, stages each version on npm for the maintainer to approve with 2FA, and tags it with a GitHub release. 0.6.1 was only on GitHub, so 0.6.2 is the first npm release with provenance.
 - README: how to update in each app, and what helps when my.telegram.org shows "ERROR". SECURITY.md: why teleproto.
 
 ## 0.6.1

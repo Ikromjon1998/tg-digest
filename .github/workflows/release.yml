@@ -1,8 +1,9 @@
 name: Release
-# Publishes the current main to npm with provenance, through npm trusted publishing (OIDC): no npm token is stored.
+# Stages the current main on npm with provenance, through npm trusted publishing (OIDC): no npm token is stored.
+# The version goes live only when the maintainer approves it on npmjs.com with 2FA (staged publishing).
 # Then tags the commit vX.Y.Z and creates a GitHub release with that version's CHANGELOG entry.
 # Set up once on npmjs.com: package tg-digest → Settings → Trusted publishing → GitHub Actions,
-# user Ikromjon1998, repository tg-digest, workflow release.yml.
+# user Ikromjon1998, repository tg-digest, workflow release.yml, "Allow npm publish" off.
 # Safe to run again: a version already on npm, or a release that already exists, is skipped.
 on:
   workflow_dispatch:
@@ -36,14 +37,15 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Publish to npm
+      - name: Stage on npm
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           if [ -n "$(npm view "tg-digest@$VERSION" version 2>/dev/null)" ]; then
             echo "tg-digest@$VERSION is already on npm."
           else
-            npm publish
+            npm stage publish --provenance
+            echo "tg-digest@$VERSION is staged. Approve it on npmjs.com, or in a terminal: npm stage list tg-digest, then npm stage approve <id>." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Tag and GitHub release
         env:
