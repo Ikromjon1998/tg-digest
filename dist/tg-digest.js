@@ -91229,7 +91229,7 @@ function createTelegramClient(session, apiId, apiHash) {
     systemVersion: `${process.platform}`
   });
 }
-var withdrawnMessage = (chat) => `Claude may no longer read "${chat.title}": it stopped being readable while it was being read (the allow list or folders changed, or the chat was muted, archived or left), so nothing from it is shown.`;
+var withdrawnMessage = (chat) => `Claude may not read "${chat.title}" right now: the allow list or folders changed, or the chat was muted, archived or left, so nothing from it is shown.`;
 function friendlyError(err) {
   const e = err;
   const raw = String(e?.errorMessage ?? e?.message ?? err);
@@ -91488,9 +91488,9 @@ var TelegramService = class {
     this.chatsCache = { at: Date.now(), chats };
     return chats;
   }
-  async folders(force = false) {
+  async folders(force = false, maxAgeMs = CACHE_MS) {
     this.assertReady();
-    if (!force && this.foldersCache && Date.now() - this.foldersCache.at < CACHE_MS) return this.foldersCache.folders;
+    if (!force && this.foldersCache && Date.now() - this.foldersCache.at < maxAgeMs) return this.foldersCache.folders;
     const res = await this.waitOutOnce(() => this.call((c) => c.getDialogFilters()));
     const raw = Array.isArray(res) ? res : res?.filters ?? [];
     const folders = raw.map((f) => folderInfoFromFilter(f, this.peerIdOf)).filter((f) => Boolean(f));
@@ -91501,9 +91501,12 @@ var TelegramService = class {
     await this.folders(true);
     return this.foldersCache?.raw ?? [];
   }
-  /** Uses the folders as they are in Telegram right now, so taking a chat out of a folder takes effect at once. */
+  /**
+   * The decision to start reading a chat, on folders at most FRESH_MS old. What counts is stillAllowed() right before
+   * the messages go out, which uses the folders as they are in Telegram at that moment.
+   */
   async access(chat) {
-    return checkAccess(chat, this.config(), await this.folders(true));
+    return checkAccess(chat, this.config(), await this.folders(false, FRESH_MS));
   }
   async folderNames(chat) {
     return foldersOf(chat, await this.folders());
@@ -91526,8 +91529,7 @@ ${list}` : res.error);
       const link = chatLink(listed);
       throw new UserFacingError(`"${listed.title}" is a ${listed.kind === "bot" ? "bot chat" : "channel"}. ${BLOCKED_REASON}${link ? ` The user can open it in Telegram: ${link}` : ""}`);
     }
-    const chat = (await this.currentStates([listed])).get(listed.id);
-    if (!chat) throw new UserFacingError(`"${listed.title}" is no longer in the user's chat list.`);
+    const chat = listed;
     const decision = await this.access(chat);
     if (!decision.allowed) {
       const cfg = this.config();
@@ -91577,19 +91579,36 @@ ${list}` : res.error);
     return out;
   }
   /**
-   * Which of these chats may still be read, by the allow list, the folders and the chats' own state as they are now.
-   * Called after messages were fetched and before they are returned, so a chat that stops being readable while a
-   * call runs isn't shared: the user stopped allowing it, took it out of a folder, muted or archived it while the
-   * folder leaves those out, or left it. Two small requests; none for an empty list or with allow_all.
+   * The chats that may still be read right now, each with its freshest known state. Called after messages were
+   * fetched and right before they are returned, so a chat that stopped being readable isn't shared: the user stopped
+   * allowing it, took it out of a folder, or muted or archived it while the folder leaves those out.
+   *
+   * The allow list and the folders are always checked as they are now (one request). The chats' own state is asked
+   * for only where access depends on it: chats that a folder picks by type and that it would drop when muted or
+   * archived. Telegram answers only a few messages.getPeerDialogs requests in a short time, so this keeps them rare;
+   * one short wait for them is waited out.
    */
   async stillAllowed(chats) {
+    const out = /* @__PURE__ */ new Map();
     const policy = this.config();
     const candidates = chats.filter((c) => !contentBlocked(c));
-    if (!candidates.length) return /* @__PURE__ */ new Set();
-    if (policy.allow_all) return new Set(candidates.map((c) => c.id));
+    if (!candidates.length) return out;
+    if (policy.allow_all) {
+      for (const c of candidates) out.set(c.id, c);
+      return out;
+    }
     const folders = await this.folders(true);
-    const current = await this.currentStates(candidates);
-    return new Set([...current.values()].filter((c) => checkAccess(c, policy, folders).allowed).map((c) => c.id));
+    const dependsOnState = [];
+    for (const c of candidates) {
+      if (!checkAccess(c, policy, folders).allowed) continue;
+      if (checkAccess({ ...c, muted: true, archived: true }, policy, folders).allowed) out.set(c.id, c);
+      else dependsOnState.push(c);
+    }
+    if (dependsOnState.length) {
+      const current = await this.waitOutOnce(() => this.currentStates(dependsOnState));
+      for (const c of current.values()) if (checkAccess(c, policy, folders).allowed) out.set(c.id, c);
+    }
+    return out;
   }
   async history(chat, opts) {
     if (contentBlocked(chat)) throw new UserFacingError(BLOCKED_REASON);
@@ -91644,12 +91663,10 @@ ${list}` : res.error);
       allowedChats = 1;
     } else {
       const policy = this.config();
-      const folders = await this.folders(true);
+      const folders = await this.folders(false, FRESH_MS);
       const allowed = (await this.chats(false, FRESH_MS)).filter((c) => checkAccess(c, policy, folders).allowed).sort((a, b) => (b.lastMessageDate ?? 0) - (a.lastMessageDate ?? 0));
-      const picked = allowed.slice(0, opts.maxChats ?? SEARCH_MAX_CHATS);
-      const now = await this.currentStates(picked);
-      targets = picked.map((c) => now.get(c.id)).filter((c) => Boolean(c) && checkAccess(c, policy, folders).allowed);
-      allowedChats = allowed.length - (picked.length - targets.length);
+      allowedChats = allowed.length;
+      targets = allowed.slice(0, opts.maxChats ?? SEARCH_MAX_CHATS);
     }
     for (const chat of targets) if (contentBlocked(chat)) throw new UserFacingError(BLOCKED_REASON);
     const found = [];
@@ -92169,45 +92186,19 @@ ${body.text}`;
       const wanted = (c) => (c.unreadCount > 0 || c.unreadMark) && (args.include_archived || !c.archived) && (args.include_muted || !c.muted) && c.kind !== "self";
       const unread = chats.filter(wanted);
       const policy = svc.config();
-      const folderList = await svc.folders(true);
-      const candidates = [];
+      const folderList = await svc.folders(false, FRESH_MS);
+      const readable = [];
       const notRead = [];
       let hidden = 0;
       for (const c of unread) {
-        if (checkAccess(c, policy, folderList).allowed) candidates.push(c);
-        else if (contentBlocked(c) && policyAllows(c, policy, folderList).allowed) notRead.push(c);
-        else hidden++;
-      }
-      const current = await svc.currentStates(candidates);
-      const readable = [];
-      for (const listed of candidates) {
-        const c = current.get(listed.id);
-        if (!c || !wanted(c)) continue;
         if (checkAccess(c, policy, folderList).allowed) readable.push(c);
+        else if (contentBlocked(c) && policyAllows(c, policy, folderList).allowed) notRead.push(c);
         else hidden++;
       }
       readable.sort(
         (a, b) => b.unreadMentions - a.unreadMentions || Number(a.muted) - Number(b.muted) || (b.lastMessageDate ?? 0) - (a.lastMessageDate ?? 0)
       );
       const selected = readable.slice(0, args.max_chats);
-      const head = [timeZoneNote(), ""];
-      head.push(
-        readable.length ? `${readable.length} readable chat${readable.length === 1 ? "" : "s"} with unread messages${readable.length > selected.length ? ` (showing ${selected.length}; raise max_chats for more)` : ""}:` : "No unread messages in the chats you may read."
-      );
-      for (const c of readable) {
-        head.push(
-          `- ${c.title} (id ${c.id}): ${c.unreadCount || "marked"} unread${c.unreadMentions ? `, ${c.unreadMentions} mention${c.unreadMentions === 1 ? "" : "s"}` : ""}${c.muted ? ", muted" : ""}`
-        );
-      }
-      if (notRead.length) {
-        head.push("", "Channels and bot chats the user allowed, with unread posts. tg-digest doesn't read them, so list them by name with the link:");
-        for (const c of notRead.slice(0, 30)) {
-          const link = chatLink(c);
-          head.push(`- ${c.title}: ${c.unreadCount || "marked"} unread${c.unreadMentions ? `, ${c.unreadMentions} mention${c.unreadMentions === 1 ? "" : "s"}` : ""}${link ? ` \xB7 ${link}` : ""}`);
-        }
-        if (notRead.length > 30) head.push(`- \u2026and ${notRead.length - 30} more.`);
-      }
-      if (hidden) head.push(`Also unread: ${hidden} chat${hidden === 1 ? "" : "s"} you may not read (list_chats with unread_only shows which).`);
       const results = [];
       let next = 0;
       let slowDown;
@@ -92227,13 +92218,41 @@ ${body.text}`;
       await Promise.all(Array.from({ length: Math.min(3, selected.length) }, worker));
       const notFetched = selected.filter((_, i) => !results[i]);
       const still = await svc.stillAllowed(results.filter((r) => r?.res).map((r) => r.chat));
-      let withdrawn = 0;
+      const gone = /* @__PURE__ */ new Set();
       for (let i = 0; i < results.length; i++) {
-        if (results[i]?.res && !still.has(results[i].chat.id)) {
-          results[i] = void 0;
-          withdrawn++;
+        const r = results[i];
+        if (!r?.res) continue;
+        const now = still.get(r.chat.id);
+        if (!now) {
+          hidden++;
+          gone.add(r.chat.id);
+        } else if (!wanted(now)) {
+          gone.add(r.chat.id);
+        } else {
+          r.chat = now;
         }
+        if (gone.has(r.chat.id)) results[i] = void 0;
       }
+      const shown = readable.filter((c) => !gone.has(c.id)).map((c) => still.get(c.id) ?? c);
+      const shownSelected = selected.filter((c) => !gone.has(c.id)).length;
+      const head = [timeZoneNote(), ""];
+      head.push(
+        shown.length ? `${shown.length} readable chat${shown.length === 1 ? "" : "s"} with unread messages${shown.length > shownSelected ? ` (showing ${shownSelected}; raise max_chats for more)` : ""}:` : "No unread messages in the chats you may read."
+      );
+      for (const c of shown) {
+        head.push(
+          `- ${c.title} (id ${c.id}): ${c.unreadCount || "marked"} unread${c.unreadMentions ? `, ${c.unreadMentions} mention${c.unreadMentions === 1 ? "" : "s"}` : ""}${c.muted ? ", muted" : ""}`
+        );
+      }
+      if (notRead.length) {
+        head.push("", "Channels and bot chats the user allowed, with unread posts. tg-digest doesn't read them, so list them by name with the link:");
+        for (const c of notRead.slice(0, 30)) {
+          const link = chatLink(c);
+          head.push(`- ${c.title}: ${c.unreadCount || "marked"} unread${c.unreadMentions ? `, ${c.unreadMentions} mention${c.unreadMentions === 1 ? "" : "s"}` : ""}${link ? ` \xB7 ${link}` : ""}`);
+        }
+        if (notRead.length > 30) head.push(`- \u2026and ${notRead.length - 30} more.`);
+      }
+      if (hidden) head.push(`Also unread: ${hidden} chat${hidden === 1 ? "" : "s"} you may not read (list_chats with unread_only shows which).`);
       const budgetTotal = svc.config().max_output_chars - head.join("\n").length - 500;
       let used = 0;
       const blocks = [];
@@ -92265,7 +92284,6 @@ Could not read: ${r.error ?? "unknown error"}`);
         used += rendered.text.length + 2;
         blocks.push(rendered.text);
       }
-      if (withdrawn) blocks.push(`Left out ${withdrawn} chat${withdrawn === 1 ? "" : "s"} that stopped being readable while they were read.`);
       if (skipped.length) {
         blocks.push(`Left out to fit the output limit (read them with get_messages and unread_only): ${skipped.join("; ")}`);
       }
@@ -92310,7 +92328,7 @@ ${blocks.join("\n\n")}`.trimEnd();
         if (res.failed.length > shown.length) shown.push(`and ${res.failed.length - shown.length} more`);
         tail.push(`Couldn't search ${res.failed.length} chat${res.failed.length === 1 ? "" : "s"}: ${shown.join("; ")}.`);
       }
-      if (res.withdrawn) tail.push(`Left out matches from ${res.withdrawn} chat${res.withdrawn === 1 ? "" : "s"} that stopped being readable during the search.`);
+      if (res.withdrawn) tail.push(`Left out matches from ${res.withdrawn} chat${res.withdrawn === 1 ? "" : "s"} that Claude may no longer read.`);
       if (res.more) tail.push("More matches exist; narrow the search or raise limit (max 200).");
       if (res.stopped) {
         tail.push(`${res.stopped} Not searched yet: ${res.notSearched.map((c) => `${c.title} (id ${c.id})`).join("; ")}. Search them later, one chat at a time.`);
@@ -92344,7 +92362,7 @@ ${blocks.join("\n\n")}`.trimEnd();
     },
     async (args) => run(async () => {
       const policy = svc.config();
-      const folderList = await svc.folders(true);
+      const folderList = await svc.folders(false, FRESH_MS);
       let list;
       let total;
       let header;
@@ -92374,11 +92392,6 @@ ${blocks.join("\n\n")}`.trimEnd();
         const groups = wanted.filter((c) => c.kind !== "channel").length;
         header = `${total} groups and channels to review (${groups} groups, ${total - groups} channels${args.include_archived ? ", archived included" : ""}), sorted by ${args.sort === "backlog" ? "unread backlog" : args.sort === "inactive" ? "longest silence" : "Telegram's order"}. This page: ${list.length ? `${args.offset + 1}\u2013${args.offset + list.length}` : "empty"}.`;
       }
-      const current = args.samples > 0 ? await svc.currentStates(list.filter((c) => !contentBlocked(c))) : void 0;
-      const mayRead = (chat) => {
-        const c = current ? current.get(chat.id) : chat;
-        return Boolean(c) && checkAccess(c, policy, folderList).allowed;
-      };
       const deadline = Date.now() + reviewBudgetMs;
       const infos = new Array(list.length);
       let next = 0;
@@ -92393,7 +92406,7 @@ ${blocks.join("\n\n")}`.trimEnd();
               svc.reviewInfo(chat, {
                 samples: args.samples,
                 myActivity: args.my_activity,
-                readable: mayRead(chat)
+                readable: checkAccess(chat, policy, folderList).allowed
               }),
               Math.max(0, deadline - Date.now()),
               "review time budget"

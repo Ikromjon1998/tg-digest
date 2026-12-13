@@ -286,7 +286,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           limit: args.limit,
           includeService: args.include_service,
         });
-        // The chat may have stopped being readable while it was read (allow list, folders, muted, archived, left).
+        // Right before the messages go out: the chat may not be readable any more (allow list, folders, muted, archived).
         if (!(await svc.stillAllowed([chat])).has(chat.id)) throw new UserFacingError(withdrawnMessage(chat));
         const notes: string[] = [];
         if (args.unread_only) {
@@ -335,22 +335,13 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           (c.unreadCount > 0 || c.unreadMark) && (args.include_archived || !c.archived) && (args.include_muted || !c.muted) && c.kind !== "self";
         const unread = chats.filter(wanted);
         const policy = svc.config();
-        const folderList = await svc.folders(true);
-        const candidates: ChatInfo[] = [];
+        const folderList = await svc.folders(false, FRESH_MS);
+        const readable: ChatInfo[] = [];
         const notRead: ChatInfo[] = [];
         let hidden = 0;
         for (const c of unread) {
-          if (checkAccess(c, policy, folderList).allowed) candidates.push(c);
-          else if (contentBlocked(c) && policyAllows(c, policy, folderList).allowed) notRead.push(c);
-          else hidden++;
-        }
-        // The chats to be read, as they are now: one muted, archived or read in the app meanwhile is left out.
-        const current = await svc.currentStates(candidates);
-        const readable: ChatInfo[] = [];
-        for (const listed of candidates) {
-          const c = current.get(listed.id);
-          if (!c || !wanted(c)) continue; // left, or read meanwhile
           if (checkAccess(c, policy, folderList).allowed) readable.push(c);
+          else if (contentBlocked(c) && policyAllows(c, policy, folderList).allowed) notRead.push(c);
           else hidden++;
         }
         readable.sort(
@@ -360,28 +351,6 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
             (b.lastMessageDate ?? 0) - (a.lastMessageDate ?? 0),
         );
         const selected = readable.slice(0, args.max_chats);
-        const head: string[] = [timeZoneNote(), ""];
-        head.push(
-          readable.length
-            ? `${readable.length} readable chat${readable.length === 1 ? "" : "s"} with unread messages${
-                readable.length > selected.length ? ` (showing ${selected.length}; raise max_chats for more)` : ""
-              }:`
-            : "No unread messages in the chats you may read.",
-        );
-        for (const c of readable) {
-          head.push(
-            `- ${c.title} (id ${c.id}): ${c.unreadCount || "marked"} unread${c.unreadMentions ? `, ${c.unreadMentions} mention${c.unreadMentions === 1 ? "" : "s"}` : ""}${c.muted ? ", muted" : ""}`,
-          );
-        }
-        if (notRead.length) {
-          head.push("", "Channels and bot chats the user allowed, with unread posts. tg-digest doesn't read them, so list them by name with the link:");
-          for (const c of notRead.slice(0, 30)) {
-            const link = chatLink(c);
-            head.push(`- ${c.title}: ${c.unreadCount || "marked"} unread${c.unreadMentions ? `, ${c.unreadMentions} mention${c.unreadMentions === 1 ? "" : "s"}` : ""}${link ? ` · ${link}` : ""}`);
-          }
-          if (notRead.length > 30) head.push(`- …and ${notRead.length - 30} more.`);
-        }
-        if (hidden) head.push(`Also unread: ${hidden} chat${hidden === 1 ? "" : "s"} you may not read (list_chats with unread_only shows which).`);
 
         // Fetch a few chats at a time.
         type Fetched = { chat: ChatInfo; res?: HistoryResult; error?: string };
@@ -404,15 +373,49 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         };
         await Promise.all(Array.from({ length: Math.min(3, selected.length) }, worker));
         const notFetched = selected.filter((_, i) => !results[i]);
-        // Leave out chats that stopped being readable while they were read.
+        // Right before anything goes out: the fetched chats as they are now. One Claude may no longer read counts as
+        // "may not read"; one read in the app meanwhile drops out, when its current state was looked up.
         const still = await svc.stillAllowed(results.filter((r) => r?.res).map((r) => r!.chat));
-        let withdrawn = 0;
+        const gone = new Set<string>();
         for (let i = 0; i < results.length; i++) {
-          if (results[i]?.res && !still.has(results[i]!.chat.id)) {
-            results[i] = undefined as unknown as Fetched;
-            withdrawn++;
+          const r = results[i];
+          if (!r?.res) continue;
+          const now = still.get(r.chat.id);
+          if (!now) {
+            hidden++;
+            gone.add(r.chat.id);
+          } else if (!wanted(now)) {
+            gone.add(r.chat.id);
+          } else {
+            r.chat = now;
           }
+          if (gone.has(r.chat.id)) results[i] = undefined as unknown as Fetched;
         }
+        const shown = readable.filter((c) => !gone.has(c.id)).map((c) => still.get(c.id) ?? c);
+        const shownSelected = selected.filter((c) => !gone.has(c.id)).length;
+
+        const head: string[] = [timeZoneNote(), ""];
+        head.push(
+          shown.length
+            ? `${shown.length} readable chat${shown.length === 1 ? "" : "s"} with unread messages${
+                shown.length > shownSelected ? ` (showing ${shownSelected}; raise max_chats for more)` : ""
+              }:`
+            : "No unread messages in the chats you may read.",
+        );
+        for (const c of shown) {
+          head.push(
+            `- ${c.title} (id ${c.id}): ${c.unreadCount || "marked"} unread${c.unreadMentions ? `, ${c.unreadMentions} mention${c.unreadMentions === 1 ? "" : "s"}` : ""}${c.muted ? ", muted" : ""}`,
+          );
+        }
+        if (notRead.length) {
+          head.push("", "Channels and bot chats the user allowed, with unread posts. tg-digest doesn't read them, so list them by name with the link:");
+          for (const c of notRead.slice(0, 30)) {
+            const link = chatLink(c);
+            head.push(`- ${c.title}: ${c.unreadCount || "marked"} unread${c.unreadMentions ? `, ${c.unreadMentions} mention${c.unreadMentions === 1 ? "" : "s"}` : ""}${link ? ` · ${link}` : ""}`);
+          }
+          if (notRead.length > 30) head.push(`- …and ${notRead.length - 30} more.`);
+        }
+        if (hidden) head.push(`Also unread: ${hidden} chat${hidden === 1 ? "" : "s"} you may not read (list_chats with unread_only shows which).`);
 
         const budgetTotal = svc.config().max_output_chars - head.join("\n").length - 500;
         let used = 0;
@@ -444,7 +447,6 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           used += rendered.text.length + 2;
           blocks.push(rendered.text);
         }
-        if (withdrawn) blocks.push(`Left out ${withdrawn} chat${withdrawn === 1 ? "" : "s"} that stopped being readable while they were read.`);
         if (skipped.length) {
           blocks.push(`Left out to fit the output limit (read them with get_messages and unread_only): ${skipped.join("; ")}`);
         }
@@ -500,7 +502,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           if (res.failed.length > shown.length) shown.push(`and ${res.failed.length - shown.length} more`);
           tail.push(`Couldn't search ${res.failed.length} chat${res.failed.length === 1 ? "" : "s"}: ${shown.join("; ")}.`);
         }
-        if (res.withdrawn) tail.push(`Left out matches from ${res.withdrawn} chat${res.withdrawn === 1 ? "" : "s"} that stopped being readable during the search.`);
+        if (res.withdrawn) tail.push(`Left out matches from ${res.withdrawn} chat${res.withdrawn === 1 ? "" : "s"} that Claude may no longer read.`);
         if (res.more) tail.push("More matches exist; narrow the search or raise limit (max 200).");
         if (res.stopped) {
           tail.push(`${res.stopped} Not searched yet: ${res.notSearched.map((c) => `${c.title} (id ${c.id})`).join("; ")}. Search them later, one chat at a time.`);
@@ -541,7 +543,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
     async (args) =>
       run(async () => {
         const policy = svc.config();
-        const folderList = await svc.folders(true);
+        const folderList = await svc.folders(false, FRESH_MS);
         let list: ChatInfo[];
         let total: number;
         let header: string;
@@ -577,13 +579,6 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           }. This page: ${list.length ? `${args.offset + 1}–${args.offset + list.length}` : "empty"}.`;
         }
 
-        // Samples are message content: decide on each chat as it is now (muted or archived in the app counts).
-        const current = args.samples > 0 ? await svc.currentStates(list.filter((c) => !contentBlocked(c))) : undefined;
-        const mayRead = (chat: ChatInfo) => {
-          const c = current ? current.get(chat.id) : chat;
-          return Boolean(c) && checkAccess(c!, policy, folderList).allowed;
-        };
-
         // Fetch details a few at a time, and stop early rather than run into Telegram's rate limits or the call timeout.
         // The deadline also cuts off a chat whose requests are still waiting: its details finish in the background
         // and are remembered for the next call.
@@ -601,7 +596,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
                 svc.reviewInfo(chat, {
                   samples: args.samples,
                   myActivity: args.my_activity,
-                  readable: mayRead(chat),
+                  readable: checkAccess(chat, policy, folderList).allowed,
                 }),
                 Math.max(0, deadline - Date.now()),
                 "review time budget",
@@ -619,7 +614,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         await Promise.all(Array.from({ length: Math.min(3, list.length) }, worker));
         const done = infos.findIndex((x) => x === undefined);
         const reviewed = done === -1 ? list.length : done;
-        // Recent messages only from chats still readable now: one may have stopped being readable meanwhile.
+        // Recent messages only from chats Claude may still read right now (allow list, folders, the chat's own state).
         const sampled = list.slice(0, reviewed).filter((_, i) => infos[i]?.samples?.length);
         const still = await svc.stillAllowed(sampled);
         for (let i = 0; i < reviewed; i++) {

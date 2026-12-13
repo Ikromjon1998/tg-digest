@@ -736,7 +736,8 @@ describe("review fixes (Codex, live check)", () => {
     fake.dialogs.find((d: any) => d.id === "-222").dialog.notifySettings.muteUntil = 2147483647;
     const r = await call("get_messages", { chat: "Family", since: "1d" });
     expect(r.isError).toBe(true);
-    expect(r.text).toMatch(/isn't allowed to read "Family"/);
+    expect(r.text).toMatch(/may not read "Family" right now/);
+    expect(r.text).not.toContain("dinner at 7");
   });
 
   it("leaves chats archived or read in the app meanwhile out of get_unread", async () => {
@@ -918,7 +919,7 @@ describe("second review (Codex): checks right before anything goes out", () => {
     release();
     const r = await running;
     expect(r.isError).toBe(true);
-    expect(r.text).toMatch(/stopped being readable while it was being read .*so nothing from it is shown/);
+    expect(r.text).toMatch(/may not read "Indie Devs Hub" right now: .*so nothing from it is shown/);
     expect(r.text).not.toContain("Kotlin PR");
   });
 
@@ -932,7 +933,8 @@ describe("second review (Codex): checks right before anything goes out", () => {
     release();
     const r = await running;
     expect(r.text).not.toContain("## Indie Devs Hub");
-    expect(r.text).toContain("Left out 1 chat that stopped being readable while they were read.");
+    expect(r.text).not.toContain("- Indie Devs Hub (id -100333)");
+    expect(r.text).toMatch(/Also unread: \d+ chats? you may not read/);
   });
 
   it("leaves out matches from chats the user stops allowing during a search", async () => {
@@ -947,7 +949,7 @@ describe("second review (Codex): checks right before anything goes out", () => {
     release();
     const r = await running;
     expect(r.text).not.toContain("Kotlin PR");
-    expect(r.text).toMatch(/Left out matches from \d+ chats? that stopped being readable during the search/);
+    expect(r.text).toMatch(/Left out matches from \d+ chats? that Claude may no longer read/);
   });
 
   it("shows no recent messages of a chat the user stops allowing during a review", async () => {
@@ -983,7 +985,7 @@ describe("second review (Codex): checks right before anything goes out", () => {
     release();
     const r = await running;
     expect(r.isError).toBe(true);
-    expect(r.text).toMatch(/stopped being readable while it was being read/);
+    expect(r.text).toMatch(/may not read "Family" right now/);
     expect(r.text).not.toContain("dinner at 7");
   });
 
@@ -1001,17 +1003,18 @@ describe("second review (Codex): checks right before anything goes out", () => {
     expect(r.text).not.toContain("dinner at 7");
   });
 
-  it("returns nothing from a group the user leaves while it is read", async () => {
+  it("returns nothing from a group the user leaves while it is read, when the folder picks groups by type", async () => {
     const fake = new FakeClient();
+    ruleDigest(fake, { groups: true, excludeMuted: true });
     const release = holdReads(fake);
     const { call } = await setup({ client: () => fake });
-    const running = call("get_messages", { chat: "Indie Devs Hub", since: "1d" });
+    const running = call("get_messages", { chat: "Family", since: "1d" });
     await sleep(50);
-    fake.dialogs.splice(fake.dialogs.indexOf(dialogOf(fake, "-100333")), 1);
+    fake.dialogs.splice(fake.dialogs.indexOf(dialogOf(fake, "-222")), 1);
     release();
     const r = await running;
     expect(r.isError).toBe(true);
-    expect(r.text).not.toContain("Kotlin PR");
+    expect(r.text).not.toContain("dinner at 7");
   });
 
   it("leaves out of get_unread a group archived while it is read", async () => {
@@ -1025,7 +1028,8 @@ describe("second review (Codex): checks right before anything goes out", () => {
     release();
     const r = await running;
     expect(r.text).not.toContain("dinner at 7");
-    expect(r.text).toContain("Left out 1 chat that stopped being readable while they were read.");
+    expect(r.text).not.toContain("- Family (id -222)");
+    expect(r.text).toMatch(/Also unread: \d+ chats? you may not read/);
   });
 
   it("leaves out matches from a group muted during a search", async () => {
@@ -1039,7 +1043,7 @@ describe("second review (Codex): checks right before anything goes out", () => {
     release();
     const r = await running;
     expect(r.text).not.toContain("Kotlin PR");
-    expect(r.text).toMatch(/Left out matches from 1 chat that stopped being readable during the search/);
+    expect(r.text).toMatch(/Left out matches from 1 chat that Claude may no longer read/);
   });
 
   it("shows no recent messages of a group archived during a review", async () => {
@@ -1067,8 +1071,46 @@ describe("second review (Codex): checks right before anything goes out", () => {
     const r = await running;
     expect(r.isError).toBe(false);
     expect(r.text).toContain("dinner at 7");
-    expect(fake.calls.filter((c) => c.method === "messages.GetPeerDialogs")).toHaveLength(1);
+    expect(fake.calls.filter((c) => c.method === "messages.GetPeerDialogs")).toHaveLength(0);
   });
+
+  // The live check on a real account: Telegram asks to wait after about five messages.getPeerDialogs in a row.
+  it("asks Telegram for chat states only where access depends on them", async () => {
+    const fake = new FakeClient(); // Digest lists its chats by name, so muting or archiving them changes nothing
+    const { call } = await setup({ client: () => fake });
+    await call("get_messages", { chat: "Indie Devs Hub", since: "1d" });
+    await call("get_unread");
+    await call("search_messages", { query: "kotlin" });
+    await call("review_chats", { chats: ["Indie Devs Hub"], samples: 2, my_activity: false });
+    expect(fake.calls.filter((c) => c.method === "messages.GetPeerDialogs")).toHaveLength(0);
+  });
+
+  it("asks for chat states at most once per answer when a folder picks chats by type", async () => {
+    const fake = new FakeClient();
+    ruleDigest(fake, { groups: true, excludeMuted: true });
+    const { call } = await setup({ client: () => fake });
+    await call("get_messages", { chat: "Family", since: "1d" });
+    await call("get_unread");
+    await call("search_messages", { query: "kotlin" });
+    await call("review_chats", { chats: ["Indie Devs Hub"], samples: 2, my_activity: false });
+    expect(fake.calls.filter((c) => c.method === "messages.GetPeerDialogs").length).toBeLessThanOrEqual(4);
+  });
+
+  it("waits out one short slow-down while checking chat states", async () => {
+    const fake = new FakeClient();
+    ruleDigest(fake, { groups: true, excludeMuted: true });
+    const original = fake.invoke.bind(fake);
+    let asked = 0;
+    fake.invoke = async (req: any) => {
+      if (req?.className === "messages.GetPeerDialogs" && asked++ === 0) throw flood(1);
+      return original(req);
+    };
+    const { call } = await setup({ client: () => fake });
+    const r = await call("get_messages", { chat: "Family", since: "1d" });
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain("dinner at 7");
+    expect(asked).toBe(2);
+  }, 15_000);
 
   it("doesn't name a chat in an error once consent is withdrawn during the call", async () => {
     const fake = new FakeClient();

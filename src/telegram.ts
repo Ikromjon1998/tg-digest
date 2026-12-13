@@ -58,9 +58,9 @@ export function createTelegramClient(session: string, apiId: number, apiHash: st
 
 export type ClientFactory = (session: string, apiId: number, apiHash: string) => TelegramClient;
 
-/** A chat that stopped being readable while a call was reading it: nothing from it is returned. */
+/** A chat that wasn't readable any more when its messages were about to go out: nothing from it is returned. */
 export const withdrawnMessage = (chat: ChatInfo) =>
-  `Claude may no longer read "${chat.title}": it stopped being readable while it was being read (the allow list or folders changed, or the chat was muted, archived or left), so nothing from it is shown.`;
+  `Claude may not read "${chat.title}" right now: the allow list or folders changed, or the chat was muted, archived or left, so nothing from it is shown.`;
 
 export function friendlyError(err: unknown): string {
   const e = err as Any;
@@ -399,9 +399,9 @@ export class TelegramService {
     return chats;
   }
 
-  async folders(force = false): Promise<FolderInfo[]> {
+  async folders(force = false, maxAgeMs = CACHE_MS): Promise<FolderInfo[]> {
     this.assertReady(); // also when the answer comes from the cache
-    if (!force && this.foldersCache && Date.now() - this.foldersCache.at < CACHE_MS) return this.foldersCache.folders;
+    if (!force && this.foldersCache && Date.now() - this.foldersCache.at < maxAgeMs) return this.foldersCache.folders;
     const res: Any = await this.waitOutOnce(() => this.call((c) => c.getDialogFilters()));
     const raw: Any[] = Array.isArray(res) ? res : (res?.filters ?? []);
     const folders = raw.map((f) => folderInfoFromFilter(f, this.peerIdOf)).filter((f): f is FolderInfo => Boolean(f));
@@ -414,9 +414,12 @@ export class TelegramService {
     return this.foldersCache?.raw ?? [];
   }
 
-  /** Uses the folders as they are in Telegram right now, so taking a chat out of a folder takes effect at once. */
+  /**
+   * The decision to start reading a chat, on folders at most FRESH_MS old. What counts is stillAllowed() right before
+   * the messages go out, which uses the folders as they are in Telegram at that moment.
+   */
   async access(chat: ChatInfo) {
-    return checkAccess(chat, this.config(), await this.folders(true));
+    return checkAccess(chat, this.config(), await this.folders(false, FRESH_MS));
   }
 
   async folderNames(chat: ChatInfo): Promise<string[]> {
@@ -441,9 +444,7 @@ export class TelegramService {
       const link = chatLink(listed);
       throw new UserFacingError(`"${listed.title}" is a ${listed.kind === "bot" ? "bot chat" : "channel"}. ${BLOCKED_REASON}${link ? ` The user can open it in Telegram: ${link}` : ""}`);
     }
-    // Decide on the chat as it is in Telegram now: muted or archived a moment ago in the app counts.
-    const chat = (await this.currentStates([listed])).get(listed.id);
-    if (!chat) throw new UserFacingError(`"${listed.title}" is no longer in the user's chat list.`);
+    const chat = listed;
     const decision = await this.access(chat);
     if (!decision.allowed) {
       const cfg = this.config();
@@ -499,19 +500,36 @@ export class TelegramService {
   }
 
   /**
-   * Which of these chats may still be read, by the allow list, the folders and the chats' own state as they are now.
-   * Called after messages were fetched and before they are returned, so a chat that stops being readable while a
-   * call runs isn't shared: the user stopped allowing it, took it out of a folder, muted or archived it while the
-   * folder leaves those out, or left it. Two small requests; none for an empty list or with allow_all.
+   * The chats that may still be read right now, each with its freshest known state. Called after messages were
+   * fetched and right before they are returned, so a chat that stopped being readable isn't shared: the user stopped
+   * allowing it, took it out of a folder, or muted or archived it while the folder leaves those out.
+   *
+   * The allow list and the folders are always checked as they are now (one request). The chats' own state is asked
+   * for only where access depends on it: chats that a folder picks by type and that it would drop when muted or
+   * archived. Telegram answers only a few messages.getPeerDialogs requests in a short time, so this keeps them rare;
+   * one short wait for them is waited out.
    */
-  async stillAllowed(chats: ChatInfo[]): Promise<Set<string>> {
+  async stillAllowed(chats: ChatInfo[]): Promise<Map<string, ChatInfo>> {
+    const out = new Map<string, ChatInfo>();
     const policy = this.config();
     const candidates = chats.filter((c) => !contentBlocked(c));
-    if (!candidates.length) return new Set();
-    if (policy.allow_all) return new Set(candidates.map((c) => c.id));
+    if (!candidates.length) return out;
+    if (policy.allow_all) {
+      for (const c of candidates) out.set(c.id, c);
+      return out;
+    }
     const folders = await this.folders(true);
-    const current = await this.currentStates(candidates);
-    return new Set([...current.values()].filter((c) => checkAccess(c, policy, folders).allowed).map((c) => c.id));
+    const dependsOnState: ChatInfo[] = [];
+    for (const c of candidates) {
+      if (!checkAccess(c, policy, folders).allowed) continue;
+      if (checkAccess({ ...c, muted: true, archived: true }, policy, folders).allowed) out.set(c.id, c);
+      else dependsOnState.push(c);
+    }
+    if (dependsOnState.length) {
+      const current = await this.waitOutOnce(() => this.currentStates(dependsOnState));
+      for (const c of current.values()) if (checkAccess(c, policy, folders).allowed) out.set(c.id, c);
+    }
+    return out;
   }
 
   async history(chat: ChatInfo, opts: HistoryOptions): Promise<HistoryResult> {
@@ -573,7 +591,7 @@ export class TelegramService {
     allowedChats: number;
     notSearched: ChatInfo[];
     failed: Array<{ chat: ChatInfo; error: string }>;
-    /** Chats with matches that stopped being readable while the search ran; their matches are left out. */
+    /** Chats with matches that Claude may no longer read when the search ends; their matches are left out. */
     withdrawn: number;
     stopped?: string;
   }> {
@@ -584,15 +602,12 @@ export class TelegramService {
       allowedChats = 1;
     } else {
       const policy = this.config();
-      const folders = await this.folders(true);
+      const folders = await this.folders(false, FRESH_MS);
       const allowed = (await this.chats(false, FRESH_MS))
         .filter((c) => checkAccess(c, policy, folders).allowed)
         .sort((a, b) => (b.lastMessageDate ?? 0) - (a.lastMessageDate ?? 0));
-      const picked = allowed.slice(0, opts.maxChats ?? SEARCH_MAX_CHATS);
-      // Check the picked chats as they are now; one muted or archived in the app meanwhile is left out.
-      const now = await this.currentStates(picked);
-      targets = picked.map((c) => now.get(c.id)).filter((c): c is ChatInfo => Boolean(c) && checkAccess(c!, policy, folders).allowed);
-      allowedChats = allowed.length - (picked.length - targets.length);
+      allowedChats = allowed.length;
+      targets = allowed.slice(0, opts.maxChats ?? SEARCH_MAX_CHATS);
     }
     for (const chat of targets) if (contentBlocked(chat)) throw new UserFacingError(BLOCKED_REASON);
 
@@ -650,7 +665,7 @@ export class TelegramService {
       entry.msgs.push(normalizeMessage(m, { chat, nameOf: this.nameOf }));
       results.set(chat.id, entry);
     }
-    // Before anything is returned: drop matches from chats that stopped being readable while the search ran.
+    // Right before anything is returned: drop matches from chats that Claude may no longer read.
     const still = await this.stillAllowed([...results.values()].map((e) => e.chat));
     let withdrawn = 0;
     for (const id of [...results.keys()]) {
