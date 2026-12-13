@@ -5,17 +5,23 @@ import bigInt from "big-integer";
 import { Api, Logger, TelegramClient, utils } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import {
+  BLOCKED_REASON,
   type ChatInfo,
   type ChatKind,
   type FolderInfo,
+  chatLink,
   checkAccess,
+  contentBlocked,
   describeChat,
+  accessDependsOnState,
+  folderContains,
   foldersOf,
+  nameKey,
   resolveChat,
 } from "./access.js";
 import type { Config, ConfigStore } from "./config.js";
 import { DEFAULT_FOLDER, consentOutdated, hasConsent } from "./config.js";
-import { type SimpleMsg, type SponsoredInfo, displayName, normalizeMessage } from "./format.js";
+import { type SimpleMsg, displayName, isChannelAutoForward, normalizeMessage } from "./format.js";
 import { VERSION } from "./version.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -52,6 +58,10 @@ export function createTelegramClient(session: string, apiId: number, apiHash: st
 }
 
 export type ClientFactory = (session: string, apiId: number, apiHash: string) => TelegramClient;
+
+/** A chat that wasn't readable any more when its messages were about to go out: nothing from it is returned. */
+export const withdrawnMessage = (chat: ChatInfo) =>
+  `Claude may not read "${chat.title}" right now: the allow list or folders changed, or the chat was muted, archived or left, so nothing from it is shown.`;
 
 export function friendlyError(err: unknown): string {
   const e = err as Any;
@@ -184,10 +194,22 @@ export interface ReviewInfo {
   samples?: SimpleMsg[];
   /** Samples were asked for but the chat isn't readable. */
   samplesHidden?: boolean;
+  /** Samples were asked for, but it is a channel or bot chat, which tg-digest never reads. */
+  samplesBlocked?: boolean;
   errors: string[];
 }
 
-const CACHE_MS = 60_000;
+/**
+ * The chat list is a directory of names, ids and kinds; loading it for a big account takes a dozen requests, and
+ * loading it again soon after makes Telegram ask to wait. It is never what decides whether a chat may be read: that
+ * uses the folders and the chat's own state as they are at that moment (folders(true), currentStates()). A chat
+ * that isn't found in the cached list triggers a fresh load.
+ */
+const CACHE_MS = 5 * 60_000;
+/** Lists shown to the assistant (unread, search candidates, a new review) use a chat list at most this old. */
+export const FRESH_MS = 30_000;
+/** At most this many allowed chats are searched in one call, newest activity first. */
+const SEARCH_MAX_CHATS = 40;
 const FULL_INFO_CACHE_MS = 30 * 60_000;
 /** Connecting includes the key exchange and the first request; Telegram normally answers in a few seconds. */
 export const CONNECT_TIMEOUT_MS = Number(process.env.TG_DIGEST_CONNECT_TIMEOUT_MS ?? 30_000);
@@ -238,6 +260,8 @@ export class TelegramService {
   }
 
   async getClient(): Promise<TelegramClient> {
+    // Checked on every call, not only when connecting, so `consent --revoke` stops a running server at once.
+    this.assertReady();
     if (this.client) return this.client;
     if (!this.connecting) {
       this.connecting = this.connect().finally(() => {
@@ -247,19 +271,28 @@ export class TelegramService {
     return this.connecting;
   }
 
+  /** Logged in and, for the MCP server, the owner's consent recorded. Checked before every call and cache read. */
+  assertReady(): void {
+    const cfg = this.store.load();
+    if (!cfg.api_id || !cfg.api_hash || !this.store.loadSession()) {
+      throw new UserFacingError(
+        `tg-digest is not logged in to Telegram yet. Log in once in a terminal (it asks for the api_id and api_hash from https://my.telegram.org, then your phone number and a login code): ${loginCommand()}`,
+      );
+    }
+    if (!this.requireConsent || hasConsent(cfg)) return;
+    throw new UserFacingError(
+      consentOutdated(cfg)
+        ? `tg-digest's notice changed since the account owner accepted it, so it shares nothing until they read and accept the new version once in a terminal: ${cliCommand("consent")}`
+        : `tg-digest shares nothing with the AI assistant until the account owner agrees to it. They have to read and accept the data notice once in a terminal: ${cliCommand("consent")}`,
+    );
+  }
+
   private async connect(): Promise<TelegramClient> {
     const cfg = this.store.load();
     const session = this.store.loadSession();
     if (!cfg.api_id || !cfg.api_hash || !session) {
       throw new UserFacingError(
         `tg-digest is not logged in to Telegram yet. Log in once in a terminal (it asks for the api_id and api_hash from https://my.telegram.org, then your phone number and a login code): ${loginCommand()}`,
-      );
-    }
-    if (this.requireConsent && !hasConsent(cfg)) {
-      throw new UserFacingError(
-        consentOutdated(cfg)
-          ? `tg-digest's notice changed since the account owner accepted it, so it shares nothing until they read and accept the new version once in a terminal: ${cliCommand("consent")}`
-          : `tg-digest shares nothing with the AI assistant until the account owner agrees to it. They have to read and accept the data notice once in a terminal: ${cliCommand("consent")}`,
       );
     }
     let client: TelegramClient;
@@ -285,6 +318,21 @@ export class TelegramService {
     }
     this.client = client;
     return client;
+  }
+
+  /**
+   * The chat and folder lists are needed by almost every tool, so one wait of up to a minute that Telegram asks for
+   * while loading them is waited out once, instead of failing the tool. Longer waits are reported.
+   */
+  private async waitOutOnce<T>(load: () => Promise<T>): Promise<T> {
+    try {
+      return await load();
+    } catch (err) {
+      const seconds = Number(String(err instanceof Error ? err.message : err).match(/slow down for (\d+) seconds/)?.[1]);
+      if (!isFlood(err) || !seconds || seconds > 60) throw err;
+      await new Promise((resolve) => setTimeout(resolve, (seconds + 1) * 1000));
+      return load();
+    }
   }
 
   /** Runs a Telegram call; on a dead login, drops the client so the next call reports it clearly. */
@@ -336,9 +384,10 @@ export class TelegramService {
     return id ? this.names.get(id) : undefined;
   };
 
-  async chats(force = false): Promise<ChatInfo[]> {
-    if (!force && this.chatsCache && Date.now() - this.chatsCache.at < CACHE_MS) return this.chatsCache.chats;
-    const dialogs = await this.call((c) => c.getDialogs({ ignoreMigrated: true }));
+  async chats(force = false, maxAgeMs = CACHE_MS): Promise<ChatInfo[]> {
+    this.assertReady(); // also when the answer comes from the cache
+    if (!force && this.chatsCache && Date.now() - this.chatsCache.at < maxAgeMs) return this.chatsCache.chats;
+    const dialogs = await this.waitOutOnce(() => this.call((c) => c.getDialogs({ ignoreMigrated: true })));
     const chats: ChatInfo[] = [];
     for (const d of dialogs) {
       const info = chatInfoFromDialog(d, this.selfId);
@@ -351,9 +400,10 @@ export class TelegramService {
     return chats;
   }
 
-  async folders(force = false): Promise<FolderInfo[]> {
-    if (!force && this.foldersCache && Date.now() - this.foldersCache.at < CACHE_MS) return this.foldersCache.folders;
-    const res: Any = await this.call((c) => c.getDialogFilters());
+  async folders(force = false, maxAgeMs = CACHE_MS): Promise<FolderInfo[]> {
+    this.assertReady(); // also when the answer comes from the cache
+    if (!force && this.foldersCache && Date.now() - this.foldersCache.at < maxAgeMs) return this.foldersCache.folders;
+    const res: Any = await this.waitOutOnce(() => this.call((c) => c.getDialogFilters()));
     const raw: Any[] = Array.isArray(res) ? res : (res?.filters ?? []);
     const folders = raw.map((f) => folderInfoFromFilter(f, this.peerIdOf)).filter((f): f is FolderInfo => Boolean(f));
     this.foldersCache = { at: Date.now(), folders, raw };
@@ -365,8 +415,12 @@ export class TelegramService {
     return this.foldersCache?.raw ?? [];
   }
 
+  /**
+   * The decision to start reading a chat, on folders at most FRESH_MS old. What counts is stillAllowed() right before
+   * the messages go out, which uses the folders as they are in Telegram at that moment.
+   */
   async access(chat: ChatInfo) {
-    return checkAccess(chat, this.config(), await this.folders());
+    return checkAccess(chat, this.config(), await this.folders(false, FRESH_MS));
   }
 
   async folderNames(chat: ChatInfo): Promise<string[]> {
@@ -386,7 +440,12 @@ export class TelegramService {
 
   /** A chat whose messages Claude may read; explains how to allow it otherwise. */
   async readable(ref: string): Promise<{ chat: ChatInfo; via: string }> {
-    const chat = await this.resolveAny(ref);
+    const listed = await this.resolveAny(ref);
+    if (contentBlocked(listed)) {
+      const link = chatLink(listed);
+      throw new UserFacingError(`"${listed.title}" is a ${listed.kind === "bot" ? "bot chat" : "channel"}. ${BLOCKED_REASON}${link ? ` The user can open it in Telegram: ${link}` : ""}`);
+    }
+    const chat = listed;
     const decision = await this.access(chat);
     if (!decision.allowed) {
       const cfg = this.config();
@@ -403,7 +462,79 @@ export class TelegramService {
     return this.refs.get(chat.id)?.input ?? chat.id;
   }
 
+  /**
+   * The chats' own state (muted, archived, unread, contact) as Telegram has it right now. Folders can leave out
+   * muted or archived chats, and the user may have changed that in the app since the chat list was loaded, so every
+   * decision to read a chat's messages uses this. One small request per 50 chats. A chat missing from the result is
+   * no longer in the user's chat list.
+   */
+  async currentStates(chats: ChatInfo[]): Promise<Map<string, ChatInfo>> {
+    const out = new Map<string, ChatInfo>();
+    for (let i = 0; i < chats.length; i += 50) {
+      const batch = chats.slice(i, i + 50);
+      // teleproto wraps each peer into an InputDialogPeer itself.
+      const res: Any = await this.call((c) => c.invoke(new Api.messages.GetPeerDialogs({ peers: batch.map((chat) => this.inputOf(chat)) })));
+      const now = Math.floor(Date.now() / 1000);
+      const byId = new Map<string, Any>();
+      for (const d of Array.isArray(res?.dialogs) ? res.dialogs : []) {
+        if (d?.peer) byId.set(String(utils.getPeerId(d.peer)), d);
+      }
+      // Folders can include contacts or non-contacts, so the contact flag counts too.
+      const contacts = new Map<string, boolean>();
+      for (const u of Array.isArray(res?.users) ? res.users : []) if (u?.id !== undefined) contacts.set(String(u.id), Boolean(u.contact));
+      for (const chat of batch) {
+        const d = byId.get(chat.id);
+        if (!d) continue;
+        out.set(chat.id, {
+          ...chat,
+          archived: Number(d.folderId ?? 0) === 1,
+          muted: Number(d.notifySettings?.muteUntil ?? 0) > now,
+          unreadCount: Number(d.unreadCount ?? 0),
+          unreadMentions: Number(d.unreadMentionsCount ?? 0),
+          unreadMark: Boolean(d.unreadMark),
+          readInboxMaxId: Number(d.readInboxMaxId ?? chat.readInboxMaxId),
+          isContact: chat.kind === "user" ? (contacts.get(chat.id) ?? chat.isContact) : chat.isContact,
+        });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The chats that may still be read right now, each with its freshest known state. Called after everything for the
+   * answer was fetched, with no request after it, so a chat that stopped being readable isn't shared: the user
+   * stopped allowing it, took it out of a folder, or, where a folder picks it by type, left it, removed the contact,
+   * or muted or archived it while the folder leaves those out.
+   *
+   * Requests come first: the folders as they are now, and the current state of the chats a folder picks by type, 50
+   * per request (Telegram answers only a few of these in a short time; one short wait is waited out). The local allow
+   * list is read after them, so a disallow made during the requests counts.
+   */
+  async stillAllowed(chats: ChatInfo[]): Promise<Map<string, ChatInfo>> {
+    const out = new Map<string, ChatInfo>();
+    const candidates = chats.filter((c) => !contentBlocked(c));
+    if (!candidates.length) return out;
+    if (this.config().allow_all) {
+      // Read and decided at once, with no request in between.
+      for (const c of candidates) out.set(c.id, c);
+      return out;
+    }
+    const folders = await this.folders(true);
+    const byType = candidates.filter((c) => accessDependsOnState(c, this.config(), folders));
+    const current = byType.length ? await this.waitOutOnce(() => this.currentStates(byType)) : new Map<string, ChatInfo>();
+    const policy = this.config(); // after the last request
+    for (const c of candidates) {
+      const fresh = current.get(c.id);
+      // Left, or it depends on its state only now (the allow list changed meanwhile) and wasn't looked up.
+      if (!fresh && accessDependsOnState(c, policy, folders)) continue;
+      const state = fresh ?? c;
+      if (checkAccess(state, policy, folders).allowed) out.set(c.id, state);
+    }
+    return out;
+  }
+
   async history(chat: ChatInfo, opts: HistoryOptions): Promise<HistoryResult> {
+    if (contentBlocked(chat)) throw new UserFacingError(BLOCKED_REASON);
     if (opts.unreadOnly && chat.unreadCount === 0) return { msgs: [], more: false };
     const input = this.inputOf(chat);
     // Service messages are skipped below, so ask for some headroom; staying under 3000 avoids teleproto's 1s pause per request.
@@ -446,71 +577,121 @@ export class TelegramService {
   }
 
   /**
-   * Telegram's API terms require clients that show channel content to support official sponsored messages.
-   * They are returned with the channel's messages and marked as such.
+   * Searches the chats Claude may read, one chat per request (messages.search), so nothing from other chats is
+   * fetched. Global search is not used: it returns matches from the whole account, and teleproto's iterMessages
+   * drops its chat-type filters. Channels and bot chats are never searched. With many allowed chats only the most
+   * recently active ones are searched, and at Telegram's first "slow down" the search stops and says what is left.
    */
-  async sponsored(chat: ChatInfo): Promise<SponsoredInfo[]> {
-    if (chat.kind !== "channel") return [];
-    try {
-      const res: Any = await this.call((c) => c.invoke(new Api.messages.GetSponsoredMessages({ peer: this.inputOf(chat) })));
-      if (res?.className !== "messages.SponsoredMessages") return [];
-      const out: SponsoredInfo[] = [];
-      for (const s of res.messages ?? []) {
-        out.push({ title: String(s.title ?? ""), message: String(s.message ?? ""), url: s.url, sponsorInfo: s.sponsorInfo });
-        await this.call((c) => c.invoke(new Api.messages.ViewSponsoredMessage({ randomId: s.randomId }))).catch(() => undefined);
-      }
-      return out;
-    } catch {
-      return [];
-    }
-  }
-
-  /** Searches one chat, or all chats (results limited to readable ones). */
   async search(
     query: string,
-    opts: { chat?: ChatInfo; since?: number; until?: number; limit: number },
+    opts: { chat?: ChatInfo; since?: number; until?: number; limit: number; maxChats?: number },
   ): Promise<{
     results: Map<string, { chat: ChatInfo; msgs: SimpleMsg[]; topicTitles?: Map<number, string> }>;
     more: boolean;
-    skippedNotAllowed: number;
+    searched: number;
+    allowedChats: number;
+    notSearched: ChatInfo[];
+    failed: Array<{ chat: ChatInfo; error: string }>;
+    /** Chats with matches that Claude may no longer read when the search ends; their matches are left out. */
+    withdrawn: number;
+    stopped?: string;
   }> {
-    const results = new Map<string, { chat: ChatInfo; msgs: SimpleMsg[]; topicTitles?: Map<number, string> }>();
-    let more = false;
-    let skippedNotAllowed = 0;
-    const chats = await this.chats();
-    const byId = new Map(chats.map((c) => [c.id, c]));
-    const params: Record<string, unknown> = { search: query, limit: opts.chat ? opts.limit + 1 : Math.min(opts.limit * 4, 400) };
-    if (opts.until !== undefined) params.offsetDate = opts.until;
-    const target = opts.chat ? this.inputOf(opts.chat) : undefined;
-    let count = 0;
-    const allowedCache = new Map<string, boolean>();
-    await this.call(async (c) => {
-      for await (const m of c.iterMessages(target, params) as AsyncIterable<Any>) {
-        if (!m || m.className === "MessageEmpty" || m.className === "MessageService") continue;
-        if (opts.since !== undefined && m.date < opts.since) break;
-        const chatId = opts.chat ? opts.chat.id : this.peerIdOf(m.peerId);
-        const chat = chatId ? byId.get(chatId) : undefined;
-        if (!chat) continue;
-        if (!allowedCache.has(chat.id)) allowedCache.set(chat.id, (await this.access(chat)).allowed);
-        if (!allowedCache.get(chat.id)) {
-          skippedNotAllowed++;
-          continue;
+    let targets: ChatInfo[];
+    let allowedChats: number;
+    if (opts.chat) {
+      targets = [opts.chat];
+      allowedChats = 1;
+    } else {
+      const policy = this.config();
+      const folders = await this.folders(false, FRESH_MS);
+      const allowed = (await this.chats(false, FRESH_MS))
+        .filter((c) => checkAccess(c, policy, folders).allowed)
+        .sort((a, b) => (b.lastMessageDate ?? 0) - (a.lastMessageDate ?? 0));
+      allowedChats = allowed.length;
+      targets = allowed.slice(0, opts.maxChats ?? SEARCH_MAX_CHATS);
+    }
+    for (const chat of targets) if (contentBlocked(chat)) throw new UserFacingError(BLOCKED_REASON);
+
+    const found: Array<{ chat: ChatInfo; raw: Any[]; more: boolean }> = [];
+    const done = new Set<number>();
+    const failed: Array<{ chat: ChatInfo; error: string; index: number }> = [];
+    let stopped: string | undefined;
+    let next = 0;
+    const worker = async () => {
+      while (next < targets.length && !stopped) {
+        const i = next++;
+        const chat = targets[i]!;
+        const raw: Any[] = [];
+        let more = false;
+        try {
+          await this.call(async (c) => {
+            const params: Record<string, unknown> = { search: query, limit: opts.limit + 1 };
+            if (opts.until !== undefined) params.offsetDate = opts.until;
+            for await (const m of c.iterMessages(this.inputOf(chat), params) as AsyncIterable<Any>) {
+              if (!m || m.className === "MessageEmpty" || m.className === "MessageService") continue;
+              if (opts.since !== undefined && m.date < opts.since) break;
+              // Copies of channel posts in a discussion group are channel content, which isn't read.
+              if (isChannelAutoForward(m)) continue;
+              if (raw.length >= opts.limit) {
+                more = true;
+                break;
+              }
+              raw.push(m);
+            }
+          });
+          done.add(i);
+          if (raw.length) found.push({ chat, raw, more });
+        } catch (err) {
+          if (isFlood(err)) {
+            stopped ??= (err instanceof Error ? err.message : String(err)).replace(/ Try again later\.$/, "");
+          } else if (opts.chat) {
+            throw err;
+          } else {
+            // One chat that can't be searched (left, private…) doesn't stop the others, but it is reported.
+            failed.push({ chat, error: (err instanceof Error ? err.message : String(err)).split("\n")[0]!, index: i });
+          }
         }
-        if (count >= opts.limit) {
-          more = true;
-          break;
-        }
-        count++;
-        const entry = results.get(chat.id) ?? { chat, msgs: [] };
-        entry.msgs.push(normalizeMessage(m, { chat, nameOf: this.nameOf }));
-        results.set(chat.id, entry);
       }
-    });
+    };
+    await Promise.all(Array.from({ length: Math.min(3, targets.length) }, worker));
+
+    // Keep the newest matches across all chats.
+    const all = found.flatMap((f) => f.raw.map((m) => ({ chat: f.chat, m })));
+    all.sort((a, b) => b.m.date - a.m.date || b.m.id - a.m.id);
+    const kept = all.slice(0, opts.limit);
+    const more = found.some((f) => f.more) || all.length > kept.length;
+    const results = new Map<string, { chat: ChatInfo; msgs: SimpleMsg[]; topicTitles?: Map<number, string> }>();
+    for (const { chat, m } of kept) {
+      const entry = results.get(chat.id) ?? { chat, msgs: [] };
+      entry.msgs.push(normalizeMessage(m, { chat, nameOf: this.nameOf }));
+      results.set(chat.id, entry);
+    }
     for (const entry of results.values()) {
       entry.msgs.sort((a, b) => a.date - b.date);
       if (entry.chat.forum) entry.topicTitles = await this.topicTitles(entry.chat, entry.msgs);
     }
-    return { results, more, skippedNotAllowed };
+    // The last step, after every request: drop matches from chats that Claude may no longer read.
+    const still = await this.stillAllowed([...results.values()].map((e) => e.chat));
+    let withdrawn = 0;
+    for (const id of [...results.keys()]) {
+      if (!still.has(id)) {
+        results.delete(id);
+        withdrawn++;
+      }
+    }
+    if (opts.chat && withdrawn) throw new UserFacingError(withdrawnMessage(opts.chat));
+    const failedAt = new Set(failed.map((f) => f.index));
+    const notSearched = stopped ? targets.filter((_, i) => !done.has(i) && !failedAt.has(i)) : [];
+    return {
+      results,
+      more,
+      searched: done.size,
+      allowedChats,
+      notSearched,
+      failed: failed.map(({ chat, error }) => ({ chat, error })),
+      withdrawn,
+      stopped,
+    };
   }
 
   // ---- Reviewing chats for a cleanup ----
@@ -547,8 +728,8 @@ export class TelegramService {
       }
     }
 
-    const canWrite = chat.kind === "group" || chat.kind === "supergroup" || chat.role === "creator" || chat.role === "admin";
-    if (opts.myActivity && canWrite) {
+    // Groups only: in a channel this would fetch the channel's own posts, and channel posts aren't read.
+    if (opts.myActivity && (chat.kind === "group" || chat.kind === "supergroup")) {
       try {
         const mine: Any = await this.call((c) => c.getMessages(input, { fromUser: "me", limit: 1 }));
         info.myMessages = typeof mine?.total === "number" ? mine.total : Array.isArray(mine) ? mine.length : undefined;
@@ -560,7 +741,8 @@ export class TelegramService {
     }
 
     if (opts.samples > 0) {
-      if (!opts.readable) info.samplesHidden = true;
+      if (contentBlocked(chat)) info.samplesBlocked = true;
+      else if (!opts.readable) info.samplesHidden = true;
       else {
         try {
           const res = await this.history(chat, { limit: opts.samples });
@@ -599,7 +781,7 @@ export class TelegramService {
    * Sends already formatted parts (Telegram HTML) to the delivery chat: the user's Saved Messages when
    * `target` is undefined, otherwise the chat with that id. Link previews are off.
    */
-  async deliver(target: { id: string; title: string } | undefined, htmlParts: string[]): Promise<{ title: string; sent: number }> {
+  async deliver(target: { id: string; title: string } | undefined, htmlParts: string[]): Promise<{ title: string; sent: number; stopped?: string }> {
     let peer: Api.TypeInputPeer | string = "me";
     let title = "your Saved Messages";
     if (target) {
@@ -615,6 +797,16 @@ export class TelegramService {
     }
     let sent = 0;
     for (const message of htmlParts) {
+      // Right before every part, the first included: the owner can turn sending off, choose another chat or
+      // withdraw consent while the chat is looked up or a long digest goes out.
+      const now = this.config();
+      if (!now.delivery.enabled) return { title, sent, stopped: "sending was turned off" };
+      if ((now.delivery.chat?.id ?? "me") !== (target?.id ?? "me")) return { title, sent, stopped: "the delivery chat was changed" };
+      try {
+        this.assertReady();
+      } catch (err) {
+        return { title, sent, stopped: err instanceof Error ? err.message : String(err) };
+      }
       await this.call((c) => c.sendMessage(peer, { message, parseMode: "html", linkPreview: false }));
       sent++;
     }
@@ -650,12 +842,14 @@ export class TelegramService {
   /** Adds chats to a folder (creating it if needed) or removes them. Returns the folder's title. */
   async editFolder(title: string, chats: ChatInfo[], mode: "add" | "remove", create = true): Promise<{ title: string; created: boolean }> {
     const raw = await this.rawFilters();
-    const wanted = title.trim().toLowerCase();
+    // Compared exactly like allow-list folder names, so a look-alike name ("Ｄｉｇｅｓｔ", "My  Digest") finds the
+    // existing folder instead of creating a second one that the allow list would also match.
+    const wanted = nameKey(title);
     const existing = raw.find((f) => {
       const t = typeof f?.title === "string" ? f.title : f?.title?.text;
-      return f?.className === "DialogFilter" && String(t ?? "").trim().toLowerCase() === wanted;
+      return f?.className === "DialogFilter" && nameKey(String(t ?? "")) === wanted;
     });
-    if (raw.some((f) => f?.className === "DialogFilterChatlist" && String(f?.title?.text ?? "").trim().toLowerCase() === wanted)) {
+    if (raw.some((f) => f?.className === "DialogFilterChatlist" && nameKey(String(f?.title?.text ?? "")) === wanted)) {
       throw new UserFacingError(`"${title}" is a shared folder (joined via an invite link). Shared folders can't be edited here.`);
     }
     const inputs = chats.map((c) => this.refs.get(c.id)!.input);
@@ -678,9 +872,26 @@ export class TelegramService {
       return { title: title.trim(), created: true };
     }
     const keep = (list: Any[]) => (list ?? []).filter((p) => !idsToChange.has(this.peerIdOf(p) ?? ""));
-    const includePeers = mode === "add" ? [...keep(existing.includePeers), ...inputs] : keep(existing.includePeers);
-    const pinnedPeers = keep(existing.pinnedPeers);
-    const excludePeers = keep(existing.excludePeers);
+    let includePeers: Any[];
+    let pinnedPeers: Any[];
+    let excludePeers: Any[];
+    if (mode === "add") {
+      // Adding takes the chats off the exclude list.
+      includePeers = [...keep(existing.includePeers), ...inputs];
+      pinnedPeers = existing.pinnedPeers ?? [];
+      excludePeers = keep(existing.excludePeers);
+    } else {
+      // Removing never touches an existing exclusion: dropping it would put a chat back into a folder that includes
+      // chats by type ("all groups") and could make it readable. A chat that the folder's type rules still match is
+      // added to the exclude list, so it really leaves the folder.
+      const info = (await this.folders()).find((f) => f.id === Number(existing.id));
+      const byRule = info ? { ...info, includeIds: new Set<string>(), excludeIds: new Set<string>() } : undefined;
+      const stillMatched = byRule ? chats.filter((c) => folderContains(byRule, c)) : [];
+      includePeers = keep(existing.includePeers);
+      pinnedPeers = keep(existing.pinnedPeers);
+      const excluded = new Set((existing.excludePeers ?? []).map((p: Any) => this.peerIdOf(p)));
+      excludePeers = [...(existing.excludePeers ?? []), ...stillMatched.filter((c) => !excluded.has(c.id)).map((c) => this.refs.get(c.id)!.input)];
+    }
     const filter = new Api.DialogFilter({
       contacts: existing.contacts,
       nonContacts: existing.nonContacts,

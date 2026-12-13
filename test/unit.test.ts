@@ -2,10 +2,11 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type ChatInfo, type FolderInfo, allowEntryMatches, checkAccess, chatMatchesRef, folderContains, idsFromRef, resolveChat, usernameFromRef } from "../src/access.js";
+import { type ChatInfo, type FolderInfo, allowEntryMatches, chatLink, checkAccess, chatMatchesRef, contentBlocked, folderContains, idsFromRef, nameKey, policyAllows, resolveChat, usernameFromRef } from "../src/access.js";
 import { ConfigStore, configDir, defaultConfig } from "../src/config.js";
+import { redact } from "../scripts/redact.mjs";
 import { checkDeliveryChat, splitDigest, toTelegramHtml } from "../src/deliver.js";
-import { describeMedia, normalizeMessage, renderChat } from "../src/format.js";
+import { describeMedia, isChannelAutoForward, normalizeMessage, renderChat } from "../src/format.js";
 import { chatInfoFromDialog, friendlyError } from "../src/telegram.js";
 import { parseDuration, parseTime } from "../src/time.js";
 
@@ -92,8 +93,18 @@ describe("allow-list entries", () => {
     expect(checkAccess(person, policy(["123456789"]), []).allowed).toBe(true);
     expect(checkAccess(group, policy(["123456789"]), []).allowed).toBe(false);
     expect(checkAccess(channel, policy(["123456789"]), []).allowed).toBe(false);
-    expect(checkAccess(channel, policy(["-100123456789"]), []).allowed).toBe(true);
+    expect(policyAllows(channel, policy(["-100123456789"]), []).allowed).toBe(true);
     expect(checkAccess(person, policy(["-100123456789"]), []).allowed).toBe(false);
+  });
+  it("never open channels or bot chats, whatever the rules say", () => {
+    const bot = chat({ id: "555", title: "Some Bot", usernames: ["somebot"], kind: "bot" });
+    for (const c of [channel, bot]) {
+      expect(contentBlocked(c)).toBe(true);
+      expect(checkAccess(c, { allow: { folders: [], chats: [c.id] }, allow_all: true }, [])).toEqual({ allowed: false, blocked: true });
+    }
+    expect(contentBlocked(group)).toBe(false);
+    expect(contentBlocked(chat({ kind: "supergroup" }))).toBe(false);
+    expect(checkAccess(group, { allow: { folders: [], chats: [] }, allow_all: true }, []).allowed).toBe(true);
   });
   it("still accept @usernames, t.me links and names typed into config.json", () => {
     expect(allowEntryMatches(person, "@someone")).toBe(true);
@@ -115,6 +126,13 @@ describe("folders and access", () => {
     expect(folderContains(folder({ nonContacts: true }), chat({ kind: "user", isContact: true }))).toBe(false);
     expect(folderContains(folder({ shared: true, groups: true }), chat())).toBe(false);
   });
+  it("compares folder names one way: case, spaces and look-alike characters don't matter", () => {
+    expect(nameKey("  Ｍｙ   Ｄｉｇｅｓｔ ")).toBe("my digest");
+    expect(nameKey("DIGEST")).toBe(nameKey("digest"));
+    expect(nameKey("Digest")).not.toBe(nameKey("Digests"));
+    const cfg = { ...defaultConfig(), allow: { folders: ["My  Digest"], chats: [] } };
+    expect(policyAllows(chat(), cfg, [folder({ title: "Ｍｙ Ｄｉｇｅｓｔ", groups: true })]).allowed).toBe(true);
+  });
   it("allows via folder, chat entry or allow_all", () => {
     const cfg = defaultConfig();
     const f = folder({ includeIds: new Set(["-1001"]) });
@@ -123,6 +141,28 @@ describe("folders and access", () => {
     expect(checkAccess(chat({ id: "-1002", usernames: ["xchat"] }), { ...cfg, allow: { folders: [], chats: ["@xchat"] } }, [])).toMatchObject({ allowed: true });
     expect(checkAccess(chat({ id: "-1002" }), { ...cfg, allow_all: true }, [])).toMatchObject({ allowed: true, via: "allow_all" });
     expect(checkAccess(chat(), { ...cfg, allow: { folders: ["digest"], chats: [] } }, [f])).toMatchObject({ allowed: true });
+  });
+});
+
+describe("links and channel posts", () => {
+  it("links public chats by name and private channels to their first unread post", () => {
+    expect(chatLink(chat({ usernames: ["technews"], kind: "channel" }))).toBe("https://t.me/technews");
+    expect(chatLink(chat({ id: "-100888", usernames: [], kind: "channel", readInboxMaxId: 41 }))).toBe("https://t.me/c/888/42");
+    expect(chatLink(chat({ id: "111", usernames: [], kind: "user" }))).toBeUndefined();
+  });
+  it("recognises the copies of channel posts in a discussion group, and only those", () => {
+    const channelPeer = { className: "PeerChannel", channelId: 444 };
+    const autoForward = { className: "Message", id: 7, date: 1, fromId: channelPeer, fwdFrom: { fromId: channelPeer }, message: "Exclusive post" };
+    const memberForward = { ...autoForward, fromId: { className: "PeerUser", userId: 5 } };
+    const postedAsChannel = { ...autoForward, fwdFrom: undefined };
+    expect(isChannelAutoForward(autoForward)).toBe(true);
+    expect(isChannelAutoForward(memberForward)).toBe(false);
+    expect(isChannelAutoForward(postedAsChannel)).toBe(false);
+    const group = chat({ kind: "supergroup" });
+    const m = normalizeMessage(autoForward, { chat: group, nameOf: () => "Tech News" });
+    expect(m).toMatchObject({ text: "", channelPost: "Tech News", sender: "Tech News" });
+    expect(renderChat(group, [m], { maxChars: 5000 }).text).toContain("[post from the channel Tech News: not shown, tg-digest doesn't read channel posts]");
+    expect(normalizeMessage(memberForward, { chat: group, nameOf: () => "Sam" }).text).toBe("Exclusive post");
   });
 });
 
@@ -330,3 +370,15 @@ describe("manifests", () => {
     for (const f of files) expect(readFileSync(join(root, f), "utf8"), f).not.toMatch(/github:ikromjon1998/i);
   });
 });
+
+describe("live check output", () => {
+  it("removes names, links, usernames and ids, and keeps only the first line", () => {
+    const out = redact(
+      `Claude isn't allowed to read "Family" (id -1001234567890). Open https://t.me/c/1234567890/5 or t.me/somegroup, or ask @alex_k. Telegram asked to slow down for 27 seconds.\nsecond line`,
+    );
+    expect(out).not.toMatch(/Family|1234567890|t\.me|somegroup|alex_k|second line/);
+    expect(out).toContain('"…"');
+    expect(out).toContain("27 seconds");
+  });
+});
+

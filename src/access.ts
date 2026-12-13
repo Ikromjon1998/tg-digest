@@ -53,6 +53,9 @@ export interface AllowPolicy {
 
 const norm = (s: string) => s.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 
+/** How chat and folder names are compared everywhere: Unicode-normalized, spaces collapsed, case ignored. */
+export const nameKey = norm;
+
 /**
  * Whether a chat belongs to a folder. Follows Telegram's rules, except that the
  * "exclude read chats" option is ignored: access should not flip every time you read a chat.
@@ -70,6 +73,8 @@ export function folderContains(folder: FolderInfo, chat: ChatInfo): boolean {
   if (!byType) return false;
   if (folder.excludeArchived && chat.archived) return false;
   if (folder.excludeMuted && chat.muted) return false;
+  // Telegram's "exclude read chats" option is ignored on purpose: access shouldn't change every time the user reads
+  // a chat (or asks mark_read to). Muting and archiving are deliberate choices about a chat, so they count.
   return true;
 }
 
@@ -122,9 +127,27 @@ export function allowEntryMatches(chat: ChatInfo, entry: string): boolean {
   return chatMatchesRef(chat, e);
 }
 
-export type AccessDecision = { allowed: true; via: string } | { allowed: false };
+/**
+ * Channel posts and bot chats are never read. Telegram requires apps that open channels (and bot chats) to show
+ * its sponsored messages and count their views on screen, which a server feeding an AI assistant can't do.
+ * This comes before every allow rule: allow_all, allowed folders and saved entries can't open them.
+ */
+export function contentBlocked(chat: ChatInfo): boolean {
+  return chat.kind === "channel" || chat.kind === "bot";
+}
+
+export const BLOCKED_REASON =
+  "tg-digest doesn't read channel posts or bot chats: Telegram requires apps that open them to show its sponsored messages, which an AI assistant can't do reliably.";
+
+export type AccessDecision = { allowed: true; via: string } | { allowed: false; blocked?: boolean };
 
 export function checkAccess(chat: ChatInfo, policy: AllowPolicy, folders: FolderInfo[]): AccessDecision {
+  if (contentBlocked(chat)) return { allowed: false, blocked: true };
+  return policyAllows(chat, policy, folders);
+}
+
+/** The allow rules alone, without the channel and bot block: used to list allowed channels by name. */
+export function policyAllows(chat: ChatInfo, policy: AllowPolicy, folders: FolderInfo[]): AccessDecision {
   if (policy.allow_all) return { allowed: true, via: "allow_all" };
   for (const ref of policy.allow.chats) {
     if (allowEntryMatches(chat, ref)) return { allowed: true, via: `chat "${ref}"` };
@@ -136,6 +159,19 @@ export function checkAccess(chat: ChatInfo, policy: AllowPolicy, folders: Folder
     }
   }
   return { allowed: false };
+}
+
+/**
+ * Whether the chat's own state can decide access: no allow-list entry names it and no allowed folder lists it, so it
+ * can be allowed only because an allowed folder picks it by type (groups, contacts, non-contacts). Then leaving it,
+ * removing a contact, muting or archiving can take it out of the folder, and a read needs its state as Telegram has
+ * it now. Chats allowed by name, listed by an allowed folder, or allowed with allow_all don't depend on it.
+ */
+export function accessDependsOnState(chat: ChatInfo, policy: AllowPolicy, folders: FolderInfo[]): boolean {
+  if (policy.allow_all) return false;
+  if (policy.allow.chats.some((ref) => allowEntryMatches(chat, ref))) return false;
+  const allowed = new Set(policy.allow.folders.map(norm));
+  return !folders.some((f) => allowed.has(norm(f.title)) && !f.excludeIds.has(chat.id) && f.includeIds.has(chat.id));
 }
 
 export type Resolution = { chat: ChatInfo } | { error: string; candidates: ChatInfo[] };
@@ -166,6 +202,15 @@ export function resolveChat(chats: ChatInfo[], ref: string, opts: { exactOnly?: 
     return { error: `"${r}" matches ${partial.length} chats. Use the exact title or the id.`, candidates: partial.slice(0, 10) };
   }
   return { error: `No chat matches "${r}". Call list_chats to see names and ids.`, candidates: [] };
+}
+
+/** A t.me link that opens the chat (public) or its first unread message (private channels and supergroups). */
+export function chatLink(chat: ChatInfo): string | undefined {
+  if (chat.usernames[0]) return `https://t.me/${chat.usernames[0]}`;
+  if ((chat.kind === "channel" || chat.kind === "supergroup") && chat.id.startsWith("-100")) {
+    return `https://t.me/c/${chat.id.slice(4)}/${chat.readInboxMaxId + 1}`;
+  }
+  return undefined;
 }
 
 export function describeChat(c: ChatInfo): string {

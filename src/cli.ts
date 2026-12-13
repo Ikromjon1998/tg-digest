@@ -1,6 +1,19 @@
 import { createInterface } from "node:readline";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { type ChatInfo, allowEntryMatches, checkAccess, chatMatchesRef, describeChat, foldersOf, idsFromRef, resolveChat, usernameFromRef } from "./access.js";
+import {
+  BLOCKED_REASON,
+  type ChatInfo,
+  allowEntryMatches,
+  chatMatchesRef,
+  checkAccess,
+  contentBlocked,
+  describeChat,
+  foldersOf,
+  idsFromRef,
+  nameKey,
+  resolveChat,
+  usernameFromRef,
+} from "./access.js";
 import { CONSENT_VERSION, type Config, ConfigStore, DEFAULT_FOLDER, consentOutdated, consentText, hasConsent } from "./config.js";
 import { checkDeliveryChat } from "./deliver.js";
 import {
@@ -34,10 +47,11 @@ Setup
 Choose what Claude may read (names and unread counts are always visible, message text is not)
   chats [text]             List chats with ids; add --unread or --readable to filter
   folders                  List your Telegram folders
-  allow <chat>...          Allow chats: id, @username, t.me link or exact name
+  allow <chat>...          Allow chats: id, @username, t.me link or exact name (channel posts
+                           and bot chats are never read)
   allow --folder <name>... Allow every chat in these Telegram folders (default: "${DEFAULT_FOLDER}")
   disallow <chat>...       Remove chats (or --folder <name>...) from the allow list
-  allow-all on|off         Allow every chat (off by default)
+  allow-all on|off         Allow every chat and group (off by default)
   write-tools on|off       Tools that change Telegram: mark read, archive, mute, folders (off by default)
   config                   Show the settings file and allow list
 
@@ -231,9 +245,14 @@ async function status(svc: TelegramService): Promise<void> {
   const readable = chats.filter((c) => checkAccess(c, cfg, folders).allowed);
   console.log(`Chats:    ${chats.length} total, ${readable.length} readable by Claude`);
   console.log(`Allowed:  ${cfg.allow_all ? "ALL chats (allow_all is on)" : describeAllowList(cfg.allow)}`);
-  const missing = cfg.allow.folders.filter((f) => !folders.some((x) => x.title.trim().toLowerCase() === f.trim().toLowerCase()));
+  const missing = cfg.allow.folders.filter((f) => !folders.some((x) => nameKey(x.title) === nameKey(f)));
   if (missing.length) {
     console.log(`          Folder${missing.length > 1 ? "s" : ""} not found in Telegram: ${missing.map((m) => `"${m}"`).join(", ")}`);
+  }
+  // Names are compared ignoring case, spacing and look-alike characters, so say when that matches several folders.
+  const doubled = cfg.allow.folders.filter((f) => folders.filter((x) => nameKey(x.title) === nameKey(f)).length > 1);
+  if (doubled.length) {
+    console.log(`          More than one Telegram folder matches ${doubled.map((m) => `"${m}"`).join(", ")}; Claude may read the chats in each of them.`);
   }
   console.log(`Writes:   ${cfg.write_tools ? "on (mark read, archive, mute, folders, leave chats)" : "off"}`);
   console.log(`Delivery: ${cfg.delivery.enabled ? `on, digests go to ${deliveryTarget(cfg)}` : "off"}`);
@@ -283,7 +302,7 @@ async function listFolders(svc: TelegramService): Promise<void> {
   if (!folders.length) console.log("You have no chat folders in Telegram.");
   for (const f of folders) {
     const n = chats.filter((c) => foldersOf(c, [f]).length).length;
-    const allowed = cfg.allow.folders.some((x) => x.trim().toLowerCase() === f.title.trim().toLowerCase());
+    const allowed = cfg.allow.folders.some((x) => nameKey(x) === nameKey(f.title));
     console.log(`${allowed ? "✓" : " "} ${f.title}  (${n} chat${n === 1 ? "" : "s"}${f.shared ? ", shared" : ""})`);
   }
   console.log(`\n✓ = on the allow list. Allow a folder with: ${cliCommand('allow --folder "Name"')}`);
@@ -296,9 +315,9 @@ async function allow(svc: TelegramService, args: string[], add: boolean): Promis
   if (folderMode) {
     store.update((c) => {
       for (const name of refs) {
-        const has = c.allow.folders.some((x) => x.toLowerCase() === name.toLowerCase());
+        const has = c.allow.folders.some((x) => nameKey(x) === nameKey(name));
         if (add && !has) c.allow.folders.push(name);
-        if (!add) c.allow.folders = c.allow.folders.filter((x) => x.toLowerCase() !== name.toLowerCase());
+        if (!add) c.allow.folders = c.allow.folders.filter((x) => nameKey(x) !== nameKey(name));
       }
     });
     console.log(`${add ? "Allowed" : "Removed"} folder${refs.length > 1 ? "s" : ""}: ${refs.map((r) => `"${r}"`).join(", ")}`);
@@ -323,6 +342,10 @@ async function allow(svc: TelegramService, args: string[], add: boolean): Promis
         const list = res.candidates.map((c) => `  - ${describeChat(c)}`).join("\n");
         throw new UserFacingError(list ? `${res.error}\n${list}` : res.error);
       }
+      if (contentBlocked(res.chat)) {
+        console.log(`Skipped ${describeChat(res.chat)}: ${BLOCKED_REASON}`);
+        continue;
+      }
       entries.push({ entry: res.chat.id, label: describeChat(res.chat) });
     }
     store.update((c) => {
@@ -336,7 +359,7 @@ async function allow(svc: TelegramService, args: string[], add: boolean): Promis
       const target = chats.find((ch) => ch.id === ref) ?? chats.find((ch) => chatMatchesRef(ch, ref));
       const before = c.allow.chats.length;
       c.allow.chats = c.allow.chats.filter(
-        (entry) => entry.toLowerCase() !== ref.toLowerCase() && !(target && allowEntryMatches(target, entry)),
+        (entry) => nameKey(entry) !== nameKey(ref) && !(target && allowEntryMatches(target, entry)),
       );
       console.log(before === c.allow.chats.length ? `Not on the list: ${ref}` : `Removed: ${target ? describeChat(target) : ref}`);
     }

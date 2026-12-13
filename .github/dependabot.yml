@@ -1,0 +1,24 @@
+# Dependency update PRs: weekly for npm, monthly for GitHub Actions, each grouped into one PR.
+# Every dependency is bundled into dist/, so CI fails on an npm update until the bundle is rebuilt:
+# check out the PR, run `npm run build`, review the bundle diff and commit dist/ before merging.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      npm:
+        patterns: ["*"]
+    commit-message:
+      prefix: deps
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci

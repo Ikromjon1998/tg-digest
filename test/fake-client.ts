@@ -276,18 +276,36 @@ export class FakeClient {
       };
       return { className: "messages.ChatFull", fullChat: { className: "ChannelFull", about: about[id] ?? "", participantsCount: id === "-100888" ? 52000 : 1200 } };
     }
+    if (req.className === "messages.GetPeerDialogs") {
+      // Like Telegram: the dialogs' current state, without the chats that are no longer in the list.
+      const dialogs = (req.peers ?? []).flatMap((p: Any) => {
+        const peer = p?.peer ?? p;
+        const d = this.dialogs.find((x: Any) => String(x.id) === String(utils.getPeerId(peer)));
+        if (!d) return [];
+        return [
+          {
+            className: "Dialog",
+            peer,
+            folderId: d.archived ? 1 : undefined,
+            notifySettings: d.dialog?.notifySettings,
+            unreadCount: d.unreadCount,
+            unreadMentionsCount: d.unreadMentionsCount,
+            unreadMark: d.dialog?.unreadMark,
+            readInboxMaxId: d.dialog?.readInboxMaxId,
+          },
+        ];
+      });
+      // Users come along, with their contact flag as it is now.
+      const users = dialogs.flatMap((d: Any) => {
+        const e = this.dialogs.find((x: Any) => String(x.id) === String(utils.getPeerId(d.peer)))?.entity;
+        return e?.className === "User" ? [{ className: "User", id: e.id, contact: Boolean(e.contact) }] : [];
+      });
+      return { className: "messages.PeerDialogs", dialogs, users };
+    }
     if (req.className === "messages.GetFullChat") {
       return {
         className: "messages.ChatFull",
         fullChat: { className: "ChatFull", about: "Family chat", participants: { className: "ChatParticipants", participants: [1, 2, 3, 4] } },
-      };
-    }
-    if (req.className === "messages.GetSponsoredMessages") {
-      return {
-        className: "messages.SponsoredMessages",
-        messages: [{ className: "SponsoredMessage", randomId: Buffer.from("ad1"), title: "Learn Go", message: "Courses for developers", url: "https://example.com/go", buttonText: "Open" }],
-        chats: [],
-        users: [],
       };
     }
     return true;

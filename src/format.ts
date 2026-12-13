@@ -20,13 +20,8 @@ export interface SimpleMsg {
   service?: string;
   groupedId?: string;
   topicId?: number;
-}
-
-export interface SponsoredInfo {
-  title: string;
-  message: string;
-  url?: string;
-  sponsorInfo?: string;
+  /** A channel post that Telegram copied into its discussion group: only the channel's name is kept. */
+  channelPost?: string;
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -161,6 +156,18 @@ export interface NormalizeContext {
   nameOf: (peerOrId: Any) => string | undefined;
 }
 
+/**
+ * A channel post that Telegram copied into the channel's discussion group. Telegram marks these with the linked
+ * channel as the sender; the forward header names the same channel. (A member posting "as a channel" has no
+ * forward header, and a member forwarding a post is the sender themselves.)
+ */
+export function isChannelAutoForward(m: Any): boolean {
+  const from = m?.fromId;
+  const fwd = m?.fwdFrom?.fromId;
+  if (from?.className !== "PeerChannel" || fwd?.className !== "PeerChannel") return false;
+  return String(from.channelId) === String(fwd.channelId);
+}
+
 export function normalizeMessage(m: Any, ctx: NormalizeContext): SimpleMsg {
   const isService = m.className === "MessageService" || (m.action && !m.message);
   let sender: string;
@@ -194,6 +201,12 @@ export function normalizeMessage(m: Any, ctx: NormalizeContext): SimpleMsg {
   }
 
   const rawText = typeof m.text === "string" ? m.text : typeof m.message === "string" ? m.message : "";
+  if ((ctx.chat.kind === "group" || ctx.chat.kind === "supergroup") && !isService && isChannelAutoForward(m)) {
+    // Channel posts aren't read (see contentBlocked), not even their copies in a discussion group.
+    const name = ctx.nameOf(m.fromId) ?? "a channel";
+    const groupedId = m.groupedId !== undefined && m.groupedId !== null ? String(m.groupedId) : undefined;
+    return { id: m.id, date: m.date, sender: name, out: false, mentioned: false, text: "", replyTo, topicId, groupedId, channelPost: name };
+  }
   return {
     id: m.id,
     date: m.date,
@@ -256,6 +269,10 @@ function renderLines(msgs: SimpleMsg[], maxMessageChars: number): string[] {
       lines.push(`${flag}${ids} ${fmtClock(m.date)} · ${m.sender} ${m.service}`);
       continue;
     }
+    if (m.channelPost) {
+      lines.push(`${ids} ${fmtClock(m.date)} · [post from the channel ${m.channelPost}: not shown, tg-digest doesn't read channel posts]`);
+      continue;
+    }
     const parts: string[] = [];
     if (m.replyTo) parts.push(`↩#${m.replyTo}`);
     if (m.forwardedFrom) parts.push(`[forwarded from ${m.forwardedFrom}]`);
@@ -272,7 +289,6 @@ export interface RenderOptions {
   /** Extra line(s) under the chat header, e.g. "Unread only" or "More messages exist before …". */
   notes?: string[];
   topicTitles?: Map<number, string>;
-  sponsored?: SponsoredInfo[];
   /** Header label; defaults to the chat title. */
   label?: string;
 }
@@ -318,13 +334,6 @@ export function renderChat(chat: ChatInfo, msgs: SimpleMsg[], opts: RenderOption
       }
     } else {
       lines.push(...renderLines(kept, maxMessageChars));
-    }
-    for (const s of opts.sponsored ?? []) {
-      lines.push(
-        `[Sponsored message, shown by Telegram in this channel] ${s.title}: ${clip(s.message, 500)}${s.url ? ` (${s.url})` : ""}${
-          s.sponsorInfo ? ` — ${s.sponsorInfo}` : ""
-        }`,
-      );
     }
     return lines.join("\n");
   };

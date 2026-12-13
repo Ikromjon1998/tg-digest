@@ -15,7 +15,7 @@ body:
     attributes:
       label: tg-digest version
       description: The output of `npx -y tg-digest version`.
-      placeholder: "0.4.0"
+      placeholder: "0.7.0"
     validations:
       required: true
   - type: input
