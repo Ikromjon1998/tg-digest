@@ -7,7 +7,7 @@
 > [!IMPORTANT]
 > **Unofficial. Use at your own risk.** tg-digest uses the Telegram API, but it is not made by or affiliated with Telegram, Anthropic, OpenAI or Google. It is free software provided as is, without warranty. Telegram's API terms restrict using Telegram data for AI, and you are responsible for using tg-digest within Telegram's terms and the law. Please read [Telegram's terms](#telegrams-terms) and the [disclaimer](DISCLAIMER.md) before you start.
 
-**Contents:** [Example](#example-digest) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Privacy](#safety-and-privacy) · [Telegram's terms](#telegrams-terms) · [AI apps](#supported-ai-apps) · [Use it](#use-it) · [Daily digest](#daily-digest) · [Tools](#tools) · [Command line](#command-line) · [Update](#update) · [Troubleshooting](#troubleshooting) · [Roadmap](#roadmap) · [Contributing](#contributing)
+**Contents:** [Example](#example-digest) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Privacy](#safety-and-privacy) · [Telegram's terms](#telegrams-terms) · [Limitations](#limitations) · [AI apps](#supported-ai-apps) · [Use it](#use-it) · [Daily digest](#daily-digest) · [Tools](#tools) · [Command line](#command-line) · [Update](#update) · [Troubleshooting](#troubleshooting) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
 ## Example digest
 
@@ -61,7 +61,7 @@ You need Node.js 20 or newer and one of the [supported AI apps](#supported-ai-ap
 - **Organize (opt-in):** sort chats into folders, archive or mute noisy ones, mark chats as read.
 - **Daily digest (opt-in):** a digest every morning in your Telegram Saved Messages, or in another chat you choose, written by a scheduled task in the Claude desktop app. The app has to be running and the computer awake; you don't need to open a chat.
 
-**What it doesn't read:** channel posts and bot chats, even if you allow them. Telegram requires apps that open channels and bot chats to show its sponsored messages and count them as seen only when they are on screen, which an AI assistant can't guarantee. They still appear by name, with unread counts and links, and you can organize, mute, archive or leave them.
+**What it doesn't read:** channel posts and bot chats, even if you allow them. Telegram requires apps that open channels and bot chats to show its sponsored messages and count them as seen only when they are on screen, which an AI assistant can't guarantee. They still appear by name, with unread counts and links, and you can organize, mute, archive or leave them. [Limitations](#limitations) lists everything else tg-digest can't do.
 
 ## How it works
 
@@ -114,6 +114,41 @@ What your AI app sends to its model is up to the app and its provider: see [Supp
 
 This is not legal advice: see the [disclaimer](DISCLAIMER.md).
 
+## Limitations
+
+Some limits protect your privacy, some follow Telegram's rules, and some keep answers fast. Know them before you rely on tg-digest.
+
+**What it reads**
+
+- **No channel posts and no bot chats,** even if you allow them, because of Telegram's [sponsored-message rules](#telegrams-terms). Your assistant sees their names, unread counts and links, and can still organize, mute, archive or leave them. Channel posts copied into a group show up only as a placeholder.
+- **Only the chats you allow.** Your assistant sees the names and unread counts of all your chats, but message text only from allowed ones. Access follows your folders as they are at that moment: if you take a chat out of the folder, or mute or archive it while the folder leaves those out, your assistant can't read it any more. The folder option "exclude read chats" is ignored, so reading a chat doesn't change access.
+- **Folder names match loosely.** Case, extra spaces and look-alike characters don't count, so "Digest" and "DIGEST" are the same folder. If two of your folders match one allowed name, both count, and `status` warns you.
+- **Text only.** Photos, videos, voice messages and files appear as labels, such as *[photo]*, *[voice message 0:42]* or *[file: report.pdf]*, next to their captions. Nothing is downloaded, images aren't looked at and voice messages aren't transcribed.
+- **No secret chats.** They live only on the devices where they were started, not in Telegram's cloud, so tg-digest can't see them.
+
+**How much one request covers**
+
+- `get_unread`: by default up to 25 chats (at most 100), chats that mention you first, with the newest 80 unread messages in each and long messages cut after 1,000 characters. It uses a chat list up to 30 seconds old, so a message that arrived seconds ago may show up only on the next request.
+- `search_messages`: the 40 most recently active chats you allowed, up to 200 matches. To search a chat that isn't among them, name it. Telegram's search matches words, not meaning.
+- `get_messages`: up to 1,000 messages from one chat. `review_chats`: about 90 seconds per request; a long review continues page by page.
+- One answer to your assistant is at most 50,000 characters by default (`max_output_chars` in `config.json`). A digest that `send_digest` sends is at most 30,000 characters, as up to 12 messages.
+
+**Telegram's rate limits**
+
+- Telegram decides how many requests an app may make, and accounts with many chats reach that limit sooner. Short waits are handled for you, and while loading your chat list tg-digest waits once for up to a minute. Longer waits stop the request with "asked to slow down" and say how long to wait. `get_unread`, `search_messages` and `leave_chats` stop at the first such wait and list what they didn't get to.
+
+**Changes**
+
+- **Organizing and sending are off** until you turn them on in a terminal. Your assistant can send digests only to the one chat you choose there.
+- **Your own confirmation** is needed to allow a chat, to add one to a folder your assistant may read, and to unmute or unarchive a chat that such a folder would then include. If your AI app can't show tg-digest's confirmation, these don't work from the chat: you get a terminal command instead, or make the change in Telegram.
+- `leave_chats` takes ids or exact names only, up to 25 chats per request, and skips chats you created and personal chats.
+
+**Where it runs**
+
+- **Only on your computer,** in AI apps that start local MCP servers. ChatGPT, Claude and Gemini on the web or a phone can't use it.
+- **The daily digest needs the Claude desktop app** running and the computer awake. If the computer was asleep at the scheduled time, the digest comes when it wakes up.
+- **Telegram can end access.** tg-digest is unofficial: if Telegram decides this use breaks its terms, it can cut off API access for your app and ban accounts that misuse the API. See [Telegram's terms](#telegrams-terms).
+
 ## Supported AI apps
 
 tg-digest is a standard MCP server that runs on your computer, so it works in any app that can start a local (stdio) MCP server. Log in first, as described in [Log in](#log-in-once).
@@ -125,7 +160,7 @@ tg-digest is a standard MCP server that runs on your computer, so it works in an
 | Codex CLI, ChatGPT desktop app | Plugin, or `npx` as a STDIO server | ✓ with the plugin | OpenAI |
 | Gemini CLI | Extension | ✓ | Google |
 | LM Studio and other apps for local models | `npx` in `mcp.json` | | Your computer |
-| ChatGPT and Gemini on the web or phone | Not supported: they only reach MCP servers on the internet, and tg-digest runs only on your computer | | |
+| ChatGPT, Claude and Gemini on the web or phone | Not supported: they only reach MCP servers on the internet, and tg-digest runs only on your computer | | |
 
 In apps without the skills, just ask in your own words: the server tells the assistant how to treat messages. Keep tool approval on in every app for `allow_chats`, `leave_chats` and `send_digest`.
 

@@ -16,7 +16,7 @@
 - `send_digest` no longer names the delivery chat in its description, and stops sending the remaining parts if sending is turned off meanwhile. `review_chats` no longer counts your posts in channels.
 - **Fewer "slow down" errors on big accounts.** Tools called within 15 seconds share one chat list instead of each loading it again, and one wait of up to a minute while loading the chat list or folders is waited out instead of failing the tool. Found by testing on a real account with over 1,000 chats (`scripts/live-check.mjs`).
 - Honest wording about Telegram's terms in the README, DISCLAIMER and consent notice: section 1.5 may cover what tg-digest does, what Telegram can do about it, and that per-user API keys are a design choice, not a legal shield.
-- README: an example digest, an architecture and data-flow diagram, a table of supported AI apps, a roadmap, and Node.js and GitHub stars badges (an npm downloads badge follows once npm reports downloads for the package). The daily digest section says plainly that the Claude desktop app has to be running. Dependabot opens grouped updates for npm and GitHub Actions.
+- README: a Limitations section with everything tg-digest can't do (what it reads, how much one request covers, Telegram's rate limits, changes that need your confirmation, where it runs), an example digest, an architecture and data-flow diagram, a table of supported AI apps, a roadmap, and Node.js and GitHub stars badges (an npm downloads badge follows once npm reports downloads for the package). The daily digest section says plainly that the Claude desktop app has to be running. Dependabot opens grouped updates for npm and GitHub Actions.
 
 ## 0.6.2
 
