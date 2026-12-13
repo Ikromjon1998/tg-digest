@@ -58,9 +58,9 @@ export function createTelegramClient(session: string, apiId: number, apiHash: st
 
 export type ClientFactory = (session: string, apiId: number, apiHash: string) => TelegramClient;
 
-/** A chat the user stopped allowing while a call was reading it: nothing from it is returned. */
+/** A chat that stopped being readable while a call was reading it: nothing from it is returned. */
 export const withdrawnMessage = (chat: ChatInfo) =>
-  `Claude may no longer read "${chat.title}": the user stopped allowing it while it was being read, so nothing from it is shown.`;
+  `Claude may no longer read "${chat.title}": it stopped being readable while it was being read (the allow list or folders changed, or the chat was muted, archived or left), so nothing from it is shown.`;
 
 export function friendlyError(err: unknown): string {
   const e = err as Any;
@@ -499,15 +499,19 @@ export class TelegramService {
   }
 
   /**
-   * Which of these chats may still be read, by the allow list and the folders as they are now. Called after messages
-   * were fetched and before they are returned, so a chat the user stops allowing while a call runs isn't shared.
-   * One request (the folders); none for an empty list.
+   * Which of these chats may still be read, by the allow list, the folders and the chats' own state as they are now.
+   * Called after messages were fetched and before they are returned, so a chat that stops being readable while a
+   * call runs isn't shared: the user stopped allowing it, took it out of a folder, muted or archived it while the
+   * folder leaves those out, or left it. Two small requests; none for an empty list or with allow_all.
    */
   async stillAllowed(chats: ChatInfo[]): Promise<Set<string>> {
-    if (!chats.length) return new Set();
     const policy = this.config();
+    const candidates = chats.filter((c) => !contentBlocked(c));
+    if (!candidates.length) return new Set();
+    if (policy.allow_all) return new Set(candidates.map((c) => c.id));
     const folders = await this.folders(true);
-    return new Set(chats.filter((c) => !contentBlocked(c) && checkAccess(c, policy, folders).allowed).map((c) => c.id));
+    const current = await this.currentStates(candidates);
+    return new Set([...current.values()].filter((c) => checkAccess(c, policy, folders).allowed).map((c) => c.id));
   }
 
   async history(chat: ChatInfo, opts: HistoryOptions): Promise<HistoryResult> {
@@ -569,7 +573,7 @@ export class TelegramService {
     allowedChats: number;
     notSearched: ChatInfo[];
     failed: Array<{ chat: ChatInfo; error: string }>;
-    /** Chats with matches that the user stopped allowing while the search ran; their matches are left out. */
+    /** Chats with matches that stopped being readable while the search ran; their matches are left out. */
     withdrawn: number;
     stopped?: string;
   }> {
@@ -646,7 +650,7 @@ export class TelegramService {
       entry.msgs.push(normalizeMessage(m, { chat, nameOf: this.nameOf }));
       results.set(chat.id, entry);
     }
-    // Before anything is returned: drop matches from chats the user stopped allowing while the search ran.
+    // Before anything is returned: drop matches from chats that stopped being readable while the search ran.
     const still = await this.stillAllowed([...results.values()].map((e) => e.chat));
     let withdrawn = 0;
     for (const id of [...results.keys()]) {

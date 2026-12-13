@@ -286,7 +286,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           limit: args.limit,
           includeService: args.include_service,
         });
-        // The user may have stopped allowing the chat while it was read.
+        // The chat may have stopped being readable while it was read (allow list, folders, muted, archived, left).
         if (!(await svc.stillAllowed([chat])).has(chat.id)) throw new UserFacingError(withdrawnMessage(chat));
         const notes: string[] = [];
         if (args.unread_only) {
@@ -404,7 +404,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         };
         await Promise.all(Array.from({ length: Math.min(3, selected.length) }, worker));
         const notFetched = selected.filter((_, i) => !results[i]);
-        // Leave out chats the user stopped allowing while they were read.
+        // Leave out chats that stopped being readable while they were read.
         const still = await svc.stillAllowed(results.filter((r) => r?.res).map((r) => r!.chat));
         let withdrawn = 0;
         for (let i = 0; i < results.length; i++) {
@@ -444,7 +444,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           used += rendered.text.length + 2;
           blocks.push(rendered.text);
         }
-        if (withdrawn) blocks.push(`Left out ${withdrawn} chat${withdrawn === 1 ? "" : "s"} that the user stopped allowing while they were read.`);
+        if (withdrawn) blocks.push(`Left out ${withdrawn} chat${withdrawn === 1 ? "" : "s"} that stopped being readable while they were read.`);
         if (skipped.length) {
           blocks.push(`Left out to fit the output limit (read them with get_messages and unread_only): ${skipped.join("; ")}`);
         }
@@ -500,7 +500,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           if (res.failed.length > shown.length) shown.push(`and ${res.failed.length - shown.length} more`);
           tail.push(`Couldn't search ${res.failed.length} chat${res.failed.length === 1 ? "" : "s"}: ${shown.join("; ")}.`);
         }
-        if (res.withdrawn) tail.push(`Left out matches from ${res.withdrawn} chat${res.withdrawn === 1 ? "" : "s"} that the user stopped allowing during the search.`);
+        if (res.withdrawn) tail.push(`Left out matches from ${res.withdrawn} chat${res.withdrawn === 1 ? "" : "s"} that stopped being readable during the search.`);
         if (res.more) tail.push("More matches exist; narrow the search or raise limit (max 200).");
         if (res.stopped) {
           tail.push(`${res.stopped} Not searched yet: ${res.notSearched.map((c) => `${c.title} (id ${c.id})`).join("; ")}. Search them later, one chat at a time.`);
@@ -619,7 +619,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         await Promise.all(Array.from({ length: Math.min(3, list.length) }, worker));
         const done = infos.findIndex((x) => x === undefined);
         const reviewed = done === -1 ? list.length : done;
-        // Recent messages only from chats still allowed now: the user may have stopped allowing one meanwhile.
+        // Recent messages only from chats still readable now: one may have stopped being readable meanwhile.
         const sampled = list.slice(0, reviewed).filter((_, i) => infos[i]?.samples?.length);
         const still = await svc.stillAllowed(sampled);
         for (let i = 0; i < reviewed; i++) {

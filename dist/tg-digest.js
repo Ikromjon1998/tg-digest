@@ -91229,7 +91229,7 @@ function createTelegramClient(session, apiId, apiHash) {
     systemVersion: `${process.platform}`
   });
 }
-var withdrawnMessage = (chat) => `Claude may no longer read "${chat.title}": the user stopped allowing it while it was being read, so nothing from it is shown.`;
+var withdrawnMessage = (chat) => `Claude may no longer read "${chat.title}": it stopped being readable while it was being read (the allow list or folders changed, or the chat was muted, archived or left), so nothing from it is shown.`;
 function friendlyError(err) {
   const e = err;
   const raw = String(e?.errorMessage ?? e?.message ?? err);
@@ -91577,15 +91577,19 @@ ${list}` : res.error);
     return out;
   }
   /**
-   * Which of these chats may still be read, by the allow list and the folders as they are now. Called after messages
-   * were fetched and before they are returned, so a chat the user stops allowing while a call runs isn't shared.
-   * One request (the folders); none for an empty list.
+   * Which of these chats may still be read, by the allow list, the folders and the chats' own state as they are now.
+   * Called after messages were fetched and before they are returned, so a chat that stops being readable while a
+   * call runs isn't shared: the user stopped allowing it, took it out of a folder, muted or archived it while the
+   * folder leaves those out, or left it. Two small requests; none for an empty list or with allow_all.
    */
   async stillAllowed(chats) {
-    if (!chats.length) return /* @__PURE__ */ new Set();
     const policy = this.config();
+    const candidates = chats.filter((c) => !contentBlocked(c));
+    if (!candidates.length) return /* @__PURE__ */ new Set();
+    if (policy.allow_all) return new Set(candidates.map((c) => c.id));
     const folders = await this.folders(true);
-    return new Set(chats.filter((c) => !contentBlocked(c) && checkAccess(c, policy, folders).allowed).map((c) => c.id));
+    const current = await this.currentStates(candidates);
+    return new Set([...current.values()].filter((c) => checkAccess(c, policy, folders).allowed).map((c) => c.id));
   }
   async history(chat, opts) {
     if (contentBlocked(chat)) throw new UserFacingError(BLOCKED_REASON);
@@ -92261,7 +92265,7 @@ Could not read: ${r.error ?? "unknown error"}`);
         used += rendered.text.length + 2;
         blocks.push(rendered.text);
       }
-      if (withdrawn) blocks.push(`Left out ${withdrawn} chat${withdrawn === 1 ? "" : "s"} that the user stopped allowing while they were read.`);
+      if (withdrawn) blocks.push(`Left out ${withdrawn} chat${withdrawn === 1 ? "" : "s"} that stopped being readable while they were read.`);
       if (skipped.length) {
         blocks.push(`Left out to fit the output limit (read them with get_messages and unread_only): ${skipped.join("; ")}`);
       }
@@ -92306,7 +92310,7 @@ ${blocks.join("\n\n")}`.trimEnd();
         if (res.failed.length > shown.length) shown.push(`and ${res.failed.length - shown.length} more`);
         tail.push(`Couldn't search ${res.failed.length} chat${res.failed.length === 1 ? "" : "s"}: ${shown.join("; ")}.`);
       }
-      if (res.withdrawn) tail.push(`Left out matches from ${res.withdrawn} chat${res.withdrawn === 1 ? "" : "s"} that the user stopped allowing during the search.`);
+      if (res.withdrawn) tail.push(`Left out matches from ${res.withdrawn} chat${res.withdrawn === 1 ? "" : "s"} that stopped being readable during the search.`);
       if (res.more) tail.push("More matches exist; narrow the search or raise limit (max 200).");
       if (res.stopped) {
         tail.push(`${res.stopped} Not searched yet: ${res.notSearched.map((c) => `${c.title} (id ${c.id})`).join("; ")}. Search them later, one chat at a time.`);

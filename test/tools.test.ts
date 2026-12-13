@@ -918,7 +918,7 @@ describe("second review (Codex): checks right before anything goes out", () => {
     release();
     const r = await running;
     expect(r.isError).toBe(true);
-    expect(r.text).toMatch(/stopped allowing it while it was being read, so nothing from it is shown/);
+    expect(r.text).toMatch(/stopped being readable while it was being read .*so nothing from it is shown/);
     expect(r.text).not.toContain("Kotlin PR");
   });
 
@@ -932,7 +932,7 @@ describe("second review (Codex): checks right before anything goes out", () => {
     release();
     const r = await running;
     expect(r.text).not.toContain("## Indie Devs Hub");
-    expect(r.text).toContain("Left out 1 chat that the user stopped allowing while they were read.");
+    expect(r.text).toContain("Left out 1 chat that stopped being readable while they were read.");
   });
 
   it("leaves out matches from chats the user stops allowing during a search", async () => {
@@ -947,7 +947,7 @@ describe("second review (Codex): checks right before anything goes out", () => {
     release();
     const r = await running;
     expect(r.text).not.toContain("Kotlin PR");
-    expect(r.text).toMatch(/Left out matches from \d+ chats? that the user stopped allowing during the search/);
+    expect(r.text).toMatch(/Left out matches from \d+ chats? that stopped being readable during the search/);
   });
 
   it("shows no recent messages of a chat the user stops allowing during a review", async () => {
@@ -963,6 +963,111 @@ describe("second review (Codex): checks right before anything goes out", () => {
     const r = await running;
     expect(r.text).not.toContain("Kotlin PR");
     expect(r.text).toMatch(/Recent messages: not shown/);
+  });
+
+  // Codex's last finding: the chat's own state can change mid-read too, when a folder leaves out muted or archived chats.
+  const ruleDigest = (fake: FakeClient, extra: Record<string, unknown>) => {
+    const i = fake.filters.findIndex((f: any) => f.id === 2);
+    fake.filters[i] = new Api.DialogFilter({ id: 2, title: (fake.filters[i] as any).title, pinnedPeers: [], includePeers: [peers.alex], excludePeers: [], ...extra });
+  };
+  const dialogOf = (fake: FakeClient, id: string) => fake.dialogs.find((d: any) => d.id === id);
+
+  it("returns nothing from a group muted while it is read, when the folder leaves out muted chats", async () => {
+    const fake = new FakeClient();
+    ruleDigest(fake, { groups: true, excludeMuted: true });
+    const release = holdReads(fake);
+    const { call } = await setup({ client: () => fake });
+    const running = call("get_messages", { chat: "Family", since: "1d" });
+    await sleep(50);
+    dialogOf(fake, "-222").dialog.notifySettings.muteUntil = 2147483647;
+    release();
+    const r = await running;
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/stopped being readable while it was being read/);
+    expect(r.text).not.toContain("dinner at 7");
+  });
+
+  it("returns nothing from a group archived while it is read, when the folder leaves out archived chats", async () => {
+    const fake = new FakeClient();
+    ruleDigest(fake, { groups: true, excludeArchived: true });
+    const release = holdReads(fake);
+    const { call } = await setup({ client: () => fake });
+    const running = call("get_messages", { chat: "Family", since: "1d" });
+    await sleep(50);
+    dialogOf(fake, "-222").archived = true;
+    release();
+    const r = await running;
+    expect(r.isError).toBe(true);
+    expect(r.text).not.toContain("dinner at 7");
+  });
+
+  it("returns nothing from a group the user leaves while it is read", async () => {
+    const fake = new FakeClient();
+    const release = holdReads(fake);
+    const { call } = await setup({ client: () => fake });
+    const running = call("get_messages", { chat: "Indie Devs Hub", since: "1d" });
+    await sleep(50);
+    fake.dialogs.splice(fake.dialogs.indexOf(dialogOf(fake, "-100333")), 1);
+    release();
+    const r = await running;
+    expect(r.isError).toBe(true);
+    expect(r.text).not.toContain("Kotlin PR");
+  });
+
+  it("leaves out of get_unread a group archived while it is read", async () => {
+    const fake = new FakeClient();
+    ruleDigest(fake, { groups: true, excludeArchived: true });
+    const release = holdReads(fake);
+    const { call } = await setup({ client: () => fake });
+    const running = call("get_unread");
+    await sleep(50);
+    dialogOf(fake, "-222").archived = true;
+    release();
+    const r = await running;
+    expect(r.text).not.toContain("dinner at 7");
+    expect(r.text).toContain("Left out 1 chat that stopped being readable while they were read.");
+  });
+
+  it("leaves out matches from a group muted during a search", async () => {
+    const fake = new FakeClient();
+    ruleDigest(fake, { groups: true, excludeMuted: true });
+    const release = holdReads(fake);
+    const { call } = await setup({ client: () => fake });
+    const running = call("search_messages", { query: "kotlin" });
+    await sleep(50);
+    dialogOf(fake, "-100333").dialog.notifySettings.muteUntil = 2147483647;
+    release();
+    const r = await running;
+    expect(r.text).not.toContain("Kotlin PR");
+    expect(r.text).toMatch(/Left out matches from 1 chat that stopped being readable during the search/);
+  });
+
+  it("shows no recent messages of a group archived during a review", async () => {
+    const fake = new FakeClient();
+    ruleDigest(fake, { groups: true, excludeArchived: true });
+    const release = holdReads(fake);
+    const { call } = await setup({ client: () => fake });
+    const running = call("review_chats", { chats: ["Indie Devs Hub"], samples: 2, my_activity: false });
+    await sleep(50);
+    dialogOf(fake, "-100333").archived = true;
+    release();
+    const r = await running;
+    expect(r.text).not.toContain("Kotlin PR");
+    expect(r.text).toMatch(/Recent messages: not shown/);
+  });
+
+  it("with every chat allowed, muting doesn't matter and costs no extra request", async () => {
+    const fake = new FakeClient();
+    const release = holdReads(fake);
+    const { call } = await setup({ client: () => fake, config: { allow_all: true } });
+    const running = call("get_messages", { chat: "Family", since: "1d" });
+    await sleep(50);
+    dialogOf(fake, "-222").dialog.notifySettings.muteUntil = 2147483647;
+    release();
+    const r = await running;
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain("dinner at 7");
+    expect(fake.calls.filter((c) => c.method === "messages.GetPeerDialogs")).toHaveLength(1);
   });
 
   it("doesn't name a chat in an error once consent is withdrawn during the call", async () => {
