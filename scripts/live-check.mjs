@@ -95,13 +95,30 @@ try {
     .filter(Boolean)
     .map((m) => ({ kind: m[1], id: m[2], state: m[3] }));
   const of = (kind) => rows.filter((r) => r.kind === kind);
-  const readable = new Set(rows.filter((r) => r.state === "✓ readable").map((r) => r.id));
+  const totals = list.text.match(/match \(of (\d+) total\); (\d+) of them readable/);
   const blocked = [...of("channel"), ...of("bot")];
   check(
     rows.length > 0 && blocked.every((r) => r.state === "✗ not read"),
     "channels and bot chats are never readable",
-    `${rows.length} chats: ${readable.size} readable, ${of("channel").length} channels, ${of("bot").length} bot chats, ${list.ms} ms`,
+    `${totals ? `${totals[1]} chats, ${totals[2]} readable; ` : ""}${rows.length} listed: ${of("channel").length} channels, ${of("bot").length} bot chats, ${list.ms} ms`,
   );
+  // All readable chats, also beyond the first 1000 rows. Called right after the first list, it reuses that list.
+  const readableList = await tool("list_chats", { readable_only: true, limit: 1000 });
+  const readable = new Set(
+    readableList.text
+      .split("\n")
+      .map((line) => line.match(/^- .* · id (-?\d+) · /)?.[1])
+      .filter(Boolean),
+  );
+  if (readableList.isError) check(false, "list_chats with readable_only works", readableList.text.split("\n")[0]);
+  else info("second chat list", `${readableList.ms} ms (the first took ${list.ms} ms; a reused list is much faster)`);
+
+  // 2a. Reading one readable chat or group works (nothing of it is printed).
+  const sample = rows.find((r) => readable.has(r.id) && (r.kind === "group" || r.kind === "person"));
+  if (sample) {
+    const r = await tool("get_messages", { chat: sample.id, since: "7d", limit: 5 });
+    check(!r.isError, "get_messages reads a readable chat", r.isError ? r.text.split("\n")[0].replace(/"[^"]*"/g, '"…"') : `${r.ms} ms`);
+  } else info("readable chat", "none in the first 1000 rows, skipped");
 
   // 2. Reading a channel or a bot chat directly is refused.
   const channel = of("channel")[0];
@@ -145,7 +162,22 @@ try {
     );
   }
 
-  // 5. Cleanup review of channels: description and numbers, but no posts and no "you wrote" counts.
+  // 5. Cleanup review of groups: recent messages only for readable ones.
+  if (of("group").length) {
+    const review = await tool("review_chats", { types: "groups", limit: 5, samples: 2, my_activity: false });
+    if (review.isError) check(false, "review_chats works for groups", review.text.split("\n")[0].replace(/"[^"]*"/g, '"…"'));
+    else {
+      const blocks = review.text.split(/\n\n(?=## )/).filter((b) => b.startsWith("## "));
+      const withSamples = blocks.filter((b) => /^Recent \(\d+\):/m.test(b));
+      check(
+        blocks.length > 0 && withSamples.every((b) => readable.has(b.match(/^## .* · id (-?\d+)/)?.[1])),
+        "group review shows recent messages only for readable groups",
+        `${blocks.length} groups reviewed, ${withSamples.length} with recent messages, ${review.ms} ms`,
+      );
+    }
+  }
+
+  // 6. Cleanup review of channels: description and numbers, but no posts and no "you wrote" counts.
   if (of("channel").length) {
     const review = await tool("review_chats", { types: "channels", limit: 5, samples: 3, my_activity: true });
     if (review.isError) check(false, "review_chats works", review.text.split("\n")[0].replace(/"[^"]*"/g, '"…"'));

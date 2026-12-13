@@ -591,6 +591,265 @@ describe("leaving chats (write_tools on)", () => {
   });
 });
 
+describe("review fixes (Codex, live check)", () => {
+  const ruleFolder = (fake: FakeClient, extra: Record<string, unknown>) => {
+    const i = fake.filters.findIndex((f: any) => f.id === 2);
+    fake.filters[i] = new Api.DialogFilter({ id: 2, title: (fake.filters[i] as any).title, pinnedPeers: [], includePeers: [peers.alex], excludePeers: [], ...extra });
+  };
+
+  it("treats folder names the same way everywhere, so look-alike names can't open chats unasked", async () => {
+    const { call, fake } = await setup({ config: { write_tools: true } });
+    for (const name of ["Ｄｉｇｅｓｔ", " digest ", "DIGEST"]) {
+      const r = await call("add_to_folder", { folder: name, chats: ["Family"] });
+      expect(r.text, name).toMatch(/^Nothing was added: ".*" is a folder Claude may read/);
+    }
+    const spaced = await setup({ config: { write_tools: true, allow: { folders: ["My Digest"], chats: [] } } });
+    const r = await spaced.call("add_to_folder", { folder: "My  Digest", chats: ["Family"] });
+    expect(r.text).toMatch(/^Nothing was added: ".*" is a folder Claude may read/);
+    expect([...fake.calls, ...spaced.fake.calls].some((c) => c.method === "updateDialogFilter")).toBe(false);
+    expect((await call("get_messages", { chat: "Family", since: "1d" })).isError).toBe(true);
+  });
+
+  it("asks before unmuting a chat that a folder Claude may read would then include", async () => {
+    const fake = new FakeClient();
+    ruleFolder(fake, { groups: true, excludeMuted: true });
+    fake.dialogs.find((d: any) => d.id === "-222").dialog.notifySettings.muteUntil = 2147483647;
+    const { call } = await setup({ client: () => fake, config: { write_tools: true } });
+    expect((await call("get_messages", { chat: "Family", since: "1d" })).isError).toBe(true);
+    for (const duration of ["off", "8h"]) {
+      const r = await call("mute_chats", { chats: ["Family"], duration });
+      expect(r.text, duration).toMatch(/^Nothing was changed: unmuting "Family", now or when the mute ends, would let Claude read it/);
+    }
+    expect(fake.calls.some((c) => c.method === "updateNotifySettings")).toBe(false);
+    expect((await call("mute_chats", { chats: ["Family"], duration: "forever" })).isError).toBe(false);
+  });
+
+  it("asks before unarchiving a chat that a folder Claude may read would then include", async () => {
+    const fake = new FakeClient();
+    ruleFolder(fake, { groups: true, excludeArchived: true });
+    fake.dialogs.find((d: any) => d.id === "-222").archived = true;
+    const { call } = await setup({ client: () => fake, config: { write_tools: true } });
+    const r = await call("archive_chats", { chats: ["Family"], archived: false });
+    expect(r.text).toMatch(/^Nothing was changed: unarchiving "Family" would let Claude read it/);
+    expect(fake.calls.some((c) => c.method === "folders.EditPeerFolders")).toBe(false);
+    const asked = await setup({ client: () => fake, config: { write_tools: true }, elicit: accept });
+    expect((await asked.call("archive_chats", { chats: ["Family"], archived: false })).text).toBe("Unarchived: Family.");
+  });
+
+  it("returns nothing when consent is withdrawn while a call is running", async () => {
+    const fake = new FakeClient();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const original = fake.iterMessages.bind(fake);
+    fake.iterMessages = (entity: any, params: any = {}) => {
+      const inner = original(entity, params);
+      return {
+        async *[Symbol.asyncIterator]() {
+          await gate;
+          yield* inner as any;
+        },
+      };
+    };
+    const { call, store } = await setup({ client: () => fake });
+    const running = call("get_messages", { chat: "Indie Devs Hub", since: "1d" });
+    await new Promise((r) => setTimeout(r, 50));
+    store.update((c) => {
+      c.consent = undefined;
+    });
+    release();
+    const r = await running;
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/shares nothing with the AI assistant/);
+    expect(r.text).not.toContain("Kotlin PR");
+  });
+
+  it("notices at once when the user takes a chat out of a folder in Telegram", async () => {
+    const fake = new FakeClient();
+    const { call } = await setup({ client: () => fake });
+    expect((await call("get_messages", { chat: "Indie Devs Hub", since: "1d" })).isError).toBe(false);
+    ruleFolder(fake, { includePeers: [peers.alex, peers.forum] });
+    expect((await call("get_messages", { chat: "Indie Devs Hub", since: "1d" })).isError).toBe(true);
+  });
+
+  it("reports chats it couldn't search instead of claiming there are no matches", async () => {
+    const fake = new FakeClient();
+    const original = fake.iterMessages.bind(fake);
+    let failAll = true;
+    fake.iterMessages = (entity: any, params: any = {}) => {
+      if (params.search !== undefined && (failAll || peerOf(entity) === "-100666")) {
+        return {
+          async *[Symbol.asyncIterator]() {
+            throw new Error("CHANNEL_PRIVATE");
+          },
+        };
+      }
+      return original(entity, params);
+    };
+    const { call } = await setup({ client: () => fake });
+    const all = await call("search_messages", { query: "kotlin" });
+    expect(all.isError).toBe(true);
+    expect(all.text).toMatch(/^Couldn't search any of the 3 chats you may read: You no longer have access/);
+    failAll = false;
+    const some = await call("search_messages", { query: "kotlin" });
+    expect(some.isError).toBe(false);
+    expect(some.text).toContain("## Indie Devs Hub");
+    expect(some.text).toMatch(/Couldn't search 1 chat: City Jobs Forum \(You no longer have access/);
+  });
+
+  it("stops sending the rest of a long digest when sending is turned off meanwhile", async () => {
+    const { call, fake, store } = await setup({ config: { delivery: { enabled: true } } });
+    const original = fake.sendMessage.bind(fake);
+    fake.sendMessage = async (entity: any, params: any) => {
+      const res = await original(entity, params);
+      store.update((c) => {
+        c.delivery = { enabled: false };
+      });
+      return res;
+    };
+    const long = Array.from({ length: 30 }, (_, i) => `- point ${i}: ${"x".repeat(300)}`).join("\n");
+    const r = await call("send_digest", { text: long });
+    expect(fake.sent).toHaveLength(1);
+    expect(r.text).toMatch(/^Sent 1 of 3 messages to your Saved Messages, then stopped: sending was turned off/);
+  });
+
+  it("waits out one short slow-down while loading the chat list", async () => {
+    const fake = new FakeClient();
+    const original = fake.getDialogs.bind(fake);
+    let loads = 0;
+    fake.getDialogs = async (...a: any[]) => {
+      if (++loads === 1) throw flood(1);
+      return (original as any)(...a);
+    };
+    const { call } = await setup({ client: () => fake });
+    expect((await call("list_chats")).isError).toBe(false);
+    expect(loads).toBe(2);
+  }, 15_000);
+
+  it("decides on a chat as it is in Telegram now, not as the chat list said a moment ago", async () => {
+    const fake = new FakeClient();
+    ruleFolder(fake, { groups: true, excludeMuted: true });
+    const { call } = await setup({ client: () => fake });
+    expect((await call("get_messages", { chat: "Family", since: "1d" })).isError).toBe(false);
+    // The user mutes Family in the app; the folder leaves out muted chats.
+    fake.dialogs.find((d: any) => d.id === "-222").dialog.notifySettings.muteUntil = 2147483647;
+    const r = await call("get_messages", { chat: "Family", since: "1d" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/isn't allowed to read "Family"/);
+  });
+
+  it("leaves chats archived or read in the app meanwhile out of get_unread", async () => {
+    const fake = new FakeClient();
+    ruleFolder(fake, { groups: true, excludeArchived: true });
+    const { call } = await setup({ client: () => fake });
+    expect((await call("get_unread")).text).toContain("- Family (id -222): 5 unread");
+    fake.dialogs.find((d: any) => d.id === "-222").archived = true;
+    const archived = await call("get_unread", { include_archived: true });
+    expect(archived.text).not.toContain("- Family (id -222)");
+    expect(archived.text).toMatch(/Also unread: \d+ chats? you may not read/);
+    fake.dialogs.find((d: any) => d.id === "-222").archived = false;
+    fake.dialogs.find((d: any) => d.id === "-222").unreadCount = 0;
+    expect((await call("get_unread")).text).not.toContain("Family");
+  });
+
+  it("ignores the folder option that leaves out read chats, so reading a chat doesn't change access", async () => {
+    const fake = new FakeClient();
+    ruleFolder(fake, { groups: true, excludeRead: true });
+    const { call } = await setup({ client: () => fake });
+    // City Jobs Forum is a group with nothing unread: Telegram hides it in that folder for now, tg-digest still reads it.
+    expect((await call("get_messages", { chat: "City Jobs Forum", since: "1d" })).isError).toBe(false);
+  });
+
+  it("doesn't search a chat archived in the app meanwhile", async () => {
+    const fake = new FakeClient();
+    ruleFolder(fake, { groups: true, excludeArchived: true });
+    const { call } = await setup({ client: () => fake });
+    expect((await call("search_messages", { query: "kotlin" })).text).toContain("Kotlin PR");
+    fake.dialogs.find((d: any) => d.id === "-100333").archived = true;
+    expect((await call("search_messages", { query: "kotlin" })).text).not.toContain("Kotlin PR");
+  });
+
+  it("shows no recent messages of a chat muted in the app meanwhile", async () => {
+    const fake = new FakeClient();
+    ruleFolder(fake, { groups: true, excludeMuted: true });
+    const { call } = await setup({ client: () => fake });
+    await call("list_chats");
+    fake.dialogs.find((d: any) => d.id === "-100333").dialog.notifySettings.muteUntil = 2147483647;
+    const r = await call("review_chats", { chats: ["Indie Devs Hub"], samples: 2 });
+    expect(r.text).not.toContain("Kotlin PR");
+    expect(r.text).toMatch(/Recent messages: not shown/);
+  });
+
+  it("asks before adding a chat muted in the app meanwhile to a folder Claude may read", async () => {
+    const fake = new FakeClient();
+    ruleFolder(fake, { groups: true, excludeMuted: true });
+    const { call } = await setup({ client: () => fake, config: { write_tools: true } });
+    await call("list_chats");
+    // Muted in the app, so the folder leaves Family out; adding it by name would bring it back.
+    fake.dialogs.find((d: any) => d.id === "-222").dialog.notifySettings.muteUntil = 2147483647;
+    const r = await call("add_to_folder", { folder: "Digest", chats: ["Family"] });
+    expect(r.text).toMatch(/^Nothing was added: "Digest" is a folder Claude may read/);
+    expect(fake.calls.some((c) => c.method === "updateDialogFilter")).toBe(false);
+  });
+
+  it("unmutes and unarchives without asking when no folder Claude may read would include the chat", async () => {
+    const { call, fake } = await setup({ config: { write_tools: true } });
+    expect((await call("mute_chats", { chats: ["Family"], duration: "off" })).text).toBe("Unmuted: Family.");
+    expect((await call("archive_chats", { chats: ["Family"], archived: false })).text).toBe("Unarchived: Family.");
+    expect(fake.calls.some((c) => c.method === "updateNotifySettings")).toBe(true);
+  });
+
+  it("stops sending a digest when consent is withdrawn meanwhile", async () => {
+    const { call, fake, store } = await setup({ config: { delivery: { enabled: true } } });
+    const original = fake.sendMessage.bind(fake);
+    fake.sendMessage = async (entity: any, params: any) => {
+      const res = await original(entity, params);
+      store.update((c) => {
+        c.consent = undefined;
+      });
+      return res;
+    };
+    const long = Array.from({ length: 30 }, (_, i) => `- point ${i}: ${"x".repeat(300)}`).join("\n");
+    const r = await call("send_digest", { text: long });
+    expect(fake.sent).toHaveLength(1);
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/shares nothing with the AI assistant/);
+  });
+
+  it("doesn't wait out a long slow-down while loading the chat list", async () => {
+    const fake = new FakeClient();
+    let loads = 0;
+    fake.getDialogs = async () => {
+      loads++;
+      throw flood(120);
+    };
+    const { call } = await setup({ client: () => fake });
+    const started = performance.now();
+    const r = await call("list_chats");
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/slow down for 120 seconds/);
+    expect(loads).toBe(1);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  it("reuses a chat list loaded seconds ago instead of loading it again", async () => {
+    const fake = new FakeClient();
+    const original = fake.getDialogs.bind(fake);
+    let loads = 0;
+    fake.getDialogs = async (...a: any[]) => {
+      loads++;
+      return (original as any)(...a);
+    };
+    const { call } = await setup({ client: () => fake });
+    await call("list_chats");
+    await call("get_unread");
+    await call("review_chats", { limit: 3 });
+    await call("search_messages", { query: "kotlin" });
+    expect(loads).toBe(1);
+  });
+});
+
 describe("rate limits during review", () => {
   it("stops and says where to continue when Telegram asks to slow down", async () => {
     const limited = new FakeClient();

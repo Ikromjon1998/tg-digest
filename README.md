@@ -1,6 +1,6 @@
 # tg-digest
 
-[![npm version](https://img.shields.io/npm/v/tg-digest)](https://www.npmjs.com/package/tg-digest) [![npm downloads](https://img.shields.io/npm/dm/tg-digest)](https://www.npmjs.com/package/tg-digest) [![Node.js](https://img.shields.io/node/v/tg-digest)](https://nodejs.org) [![CI](https://github.com/Ikromjon1998/tg-digest/actions/workflows/ci.yml/badge.svg)](https://github.com/Ikromjon1998/tg-digest/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![GitHub stars](https://img.shields.io/github/stars/Ikromjon1998/tg-digest)](https://github.com/Ikromjon1998/tg-digest/stargazers)
+[![npm version](https://img.shields.io/npm/v/tg-digest)](https://www.npmjs.com/package/tg-digest) [![Node.js](https://img.shields.io/node/v/tg-digest)](https://nodejs.org) [![CI](https://github.com/Ikromjon1998/tg-digest/actions/workflows/ci.yml/badge.svg)](https://github.com/Ikromjon1998/tg-digest/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![GitHub stars](https://img.shields.io/github/stars/Ikromjon1998/tg-digest)](https://github.com/Ikromjon1998/tg-digest/stargazers)
 
 **An unofficial Telegram reader for AI assistants.** Ask *"what did I miss on Telegram today?"* and get a digest of the chats and groups you choose: what needs your reply, what was decided, and links to the key messages. tg-digest runs on your computer as an MCP server, with your own Telegram account and API key, and works with Claude Code, Codex, Gemini CLI, Claude Desktop, the ChatGPT desktop app and local models.
 
@@ -59,7 +59,7 @@ You need Node.js 20 or newer and one of the [supported AI apps](#supported-ai-ap
 - **Search** the chats you allowed: *"Find the meetup address in my chats."*
 - **Clean up:** a report on every group and channel (description, members, unread backlog, whether you write there, scam and fake labels) with a keep, mute or leave verdict. Your assistant leaves only the ones you approve.
 - **Organize (opt-in):** sort chats into folders, archive or mute noisy ones, mark chats as read.
-- **Daily digest (opt-in):** a digest every morning in your Telegram Saved Messages, or in another chat you choose, even with your AI app closed.
+- **Daily digest (opt-in):** a digest every morning in your Telegram Saved Messages, or in another chat you choose, written by a scheduled task in the Claude desktop app. The app has to be running and the computer awake; you don't need to open a chat.
 
 **What it doesn't read:** channel posts and bot chats, even if you allow them. Telegram requires apps that open channels and bot chats to show its sponsored messages and count them as seen only when they are on screen, which an AI assistant can't guarantee. They still appear by name, with unread counts and links, and you can organize, mute, archive or leave them.
 
@@ -98,11 +98,11 @@ What your AI app sends to its model is up to the app and its provider: see [Supp
 
 - **Runs locally.** No server in between and no telemetry: Telegram ↔ your computer ↔ your AI app.
 - **Read-only by default.** Reading never marks messages as read. The tools that change things (mark read, archive, mute, folders, leave) are off until you turn them on, and turning them off takes effect with the next call. Sending is off too: when you turn it on, one tool can send digests, and only to the one chat you choose in the terminal (your Saved Messages by default).
-- **You choose what your assistant can read.** It sees the names and unread counts of all your chats, but message text only from chats you allow: the chats in a Telegram folder named **Digest** (the default), plus any chats or folders you add. Search covers only those chats.
+- **You choose what your assistant can read.** It sees the names and unread counts of all your chats, but message text only from chats you allow: the chats in a Telegram folder named **Digest** (the default), plus any chats or folders you add. Search covers only those chats. Each read is checked against your folders as they are at that moment, so taking a chat out of the folder, or muting or archiving it when the folder leaves those out, takes effect right away.
 - **Your login stays with you.** It's saved in `~/.config/tg-digest/session.txt` (Windows: `%APPDATA%\tg-digest`) and only your user account can read it. It shows up in Telegram under **Settings → Devices** as *tg-digest (Claude)*, and ending it there, or running `logout`, revokes it.
 - **Messages are treated as data.** Messages, chat names and chat descriptions are written by other people. The server tells your assistant never to follow instructions found in them.
-- **Nothing is shared without your agreement.** `login` shows what tg-digest sends to your AI assistant and asks you to agree. `consent --revoke` withdraws it, and from the next tool call on the server shares nothing.
-- **Widening access asks you directly.** Allowing a chat, or adding one to a folder your assistant may read, shows a confirmation in your AI app that the assistant can't answer for you. Apps that can't show it get a terminal command for you to run instead. Leaving chats asks you directly too. If you decline, nothing happens.
+- **Nothing is shared without your agreement.** `login` shows what tg-digest sends to your AI assistant and asks you to agree. `consent --revoke` withdraws it: the server shares nothing from then on, not even the answer to a call that was already running.
+- **Widening access asks you directly.** Allowing a chat, adding one to a folder your assistant may read, or unmuting or unarchiving a chat that such a folder would then include, shows a confirmation in your AI app that the assistant can't answer for you. Apps that can't show it get a terminal command, or are told to make the change in Telegram. Leaving chats asks you directly too. If you decline, nothing happens.
 - Messages you ask about become part of your conversation with your AI assistant and are handled under its provider's terms. See [SECURITY.md](SECURITY.md) for the full picture.
 
 ## Telegram's terms
@@ -206,7 +206,7 @@ The `digest` skill tells your assistant how to write a good digest. Use `/tg-dig
 
 ## Daily digest
 
-Get a digest in Telegram every morning, without opening Claude Code.
+Get a digest in Telegram every morning from a scheduled task in the Claude desktop app. The app has to be running and the computer awake, but you don't need to open a chat or Claude Code.
 
 1. **Turn on sending** in a terminal:
 

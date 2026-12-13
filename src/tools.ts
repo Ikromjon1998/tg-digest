@@ -1,11 +1,24 @@
 import { McpServer, acceptedContent, inputRequired } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { type AccessDecision, BLOCKED_REASON, type ChatInfo, allowEntryMatches, chatLink, chatMatchesRef, checkAccess, contentBlocked, describeChat, foldersOf, policyAllows } from "./access.js";
+import {
+  type AccessDecision,
+  BLOCKED_REASON,
+  type ChatInfo,
+  allowEntryMatches,
+  chatLink,
+  chatMatchesRef,
+  checkAccess,
+  contentBlocked,
+  describeChat,
+  foldersOf,
+  nameKey,
+  policyAllows,
+} from "./access.js";
 import { DEFAULT_FOLDER } from "./config.js";
 import type { ConfigStore } from "./config.js";
 import { MAX_DIGEST_CHARS, splitDigest, toTelegramHtml } from "./deliver.js";
 import { DATA_NOTE, type SimpleMsg, renderChat, timeZoneNote } from "./format.js";
-import { type HistoryResult, type TelegramService, TimeoutError, UserFacingError, cliCommand, friendlyError, isFlood, withTimeout } from "./telegram.js";
+import { FRESH_MS, type HistoryResult, type TelegramService, TimeoutError, UserFacingError, cliCommand, friendlyError, isFlood, withTimeout } from "./telegram.js";
 import { fmtClock, fmtDate, fmtDateTime, parseDuration, parseTime } from "./time.js";
 import { VERSION } from "./version.js";
 
@@ -14,9 +27,15 @@ type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: bo
 const ok = (text: string): ToolResult => ({ content: [{ type: "text", text }] });
 const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
 
-async function run(fn: () => Promise<string>): Promise<ToolResult> {
+/**
+ * Runs a tool. Right before the answer goes out, the owner's consent (and login) is checked again: if they withdrew
+ * it while the tool was running, nothing the tool collected is shared.
+ */
+async function runTool(fn: () => Promise<string>, svc?: TelegramService): Promise<ToolResult> {
   try {
-    return ok(await fn());
+    const text = await fn();
+    svc?.assertReady();
+    return ok(text);
   } catch (err) {
     if (err instanceof UserFacingError) return fail(err.message);
     return fail(`Error: ${friendlyError(err)}`);
@@ -113,6 +132,7 @@ const REVIEW_BUDGET_MS = 90_000;
 /** Builds the MCP server. Tools that change Telegram are only added when write_tools is on. */
 export function createMcpServer(svc: TelegramService, store: ConfigStore, limits: { reviewBudgetMs?: number } = {}): McpServer {
   const reviewBudgetMs = limits.reviewBudgetMs ?? REVIEW_BUDGET_MS;
+  const run = (fn: () => Promise<string>) => runTool(fn, svc);
   const cfg = store.load();
   const server = new McpServer({ name: "tg-digest", version: VERSION }, { instructions: INSTRUCTIONS });
 
@@ -135,7 +155,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
     },
     async (args) =>
       run(async () => {
-        const all = await svc.chats(true);
+        const all = await svc.chats(false, FRESH_MS);
         const policy = svc.config();
         const folderList = await svc.folders(true);
         const needle = args.query?.trim().toLowerCase().replace(/^@/, "");
@@ -151,7 +171,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           if (args.type === "bots" && c.kind !== "bot") continue;
           if (needle && !c.title.toLowerCase().includes(needle) && !c.usernames.some((u) => u.includes(needle))) continue;
           const folders = foldersOf(c, folderList);
-          if (args.folder && !folders.some((f) => f.toLowerCase() === args.folder!.trim().toLowerCase())) continue;
+          if (args.folder && !folders.some((f) => nameKey(f) === nameKey(args.folder!))) continue;
           const access = checkAccess(c, policy, folderList);
           if (args.readable_only && !access.allowed) continue;
           matched++;
@@ -184,7 +204,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
       run(async () => {
         const folders = await svc.folders(true);
         const chats = await svc.chats();
-        const allowed = new Set(svc.config().allow.folders.map((f) => f.trim().toLowerCase()));
+        const allowed = new Set(svc.config().allow.folders.map(nameKey));
         if (!folders.length) return "The user has no chat folders in Telegram.";
         const out: string[] = [];
         for (const f of folders) {
@@ -197,7 +217,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           ].filter(Boolean);
           const members = chats.filter((c) => foldersOf(c, [f]).length > 0);
           out.push(
-            `## ${f.title} (id ${f.id})${f.shared ? " · shared folder" : ""}${allowed.has(f.title.trim().toLowerCase()) ? " · ✓ on the allow list" : ""}`,
+            `## ${f.title} (id ${f.id})${f.shared ? " · shared folder" : ""}${allowed.has(nameKey(f.title)) ? " · ✓ on the allow list" : ""}`,
             rules.length ? `Includes all: ${rules.join(", ")}${f.excludeMuted ? " (except muted)" : ""}${f.excludeArchived ? " (except archived)" : ""}` : "",
             `${members.length} chat${members.length === 1 ? "" : "s"}: ${members
               .slice(0, 40)
@@ -281,22 +301,27 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
     },
     async (args) =>
       run(async () => {
-        const chats = await svc.chats(true);
-        const unread = chats.filter(
-          (c) =>
-            (c.unreadCount > 0 || c.unreadMark) &&
-            (args.include_archived || !c.archived) &&
-            (args.include_muted || !c.muted) &&
-            c.kind !== "self",
-        );
+        const chats = await svc.chats(false, FRESH_MS);
+        const wanted = (c: ChatInfo) =>
+          (c.unreadCount > 0 || c.unreadMark) && (args.include_archived || !c.archived) && (args.include_muted || !c.muted) && c.kind !== "self";
+        const unread = chats.filter(wanted);
         const policy = svc.config();
         const folderList = await svc.folders(true);
-        const readable: ChatInfo[] = [];
+        const candidates: ChatInfo[] = [];
         const notRead: ChatInfo[] = [];
         let hidden = 0;
         for (const c of unread) {
-          if (checkAccess(c, policy, folderList).allowed) readable.push(c);
+          if (checkAccess(c, policy, folderList).allowed) candidates.push(c);
           else if (contentBlocked(c) && policyAllows(c, policy, folderList).allowed) notRead.push(c);
+          else hidden++;
+        }
+        // The chats to be read, as they are now: one muted, archived or read in the app meanwhile is left out.
+        const current = await svc.currentStates(candidates);
+        const readable: ChatInfo[] = [];
+        for (const listed of candidates) {
+          const c = current.get(listed.id);
+          if (!c || !wanted(c)) continue; // left, or read meanwhile
+          if (checkAccess(c, policy, folderList).allowed) readable.push(c);
           else hidden++;
         }
         readable.sort(
@@ -414,12 +439,28 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         const until = args.until ? parseTime(args.until) : undefined;
         const chat = args.chat ? (await svc.readable(args.chat)).chat : undefined;
         const res = await svc.search(args.query, { chat, since, until, limit: args.limit });
+        // "No matches" is only said about chats that were actually searched.
+        if (!chat && res.failed.length && res.searched === 0 && !res.stopped) {
+          const tried = res.failed.length;
+          const what =
+            tried < res.allowedChats
+              ? `any of the ${tried} most recently active chats you may read`
+              : tried === 1
+                ? "the one chat you may read"
+                : `any of the ${tried} chats you may read`;
+          throw new UserFacingError(`Couldn't search ${what}: ${res.failed[0]!.error}`);
+        }
         const scope = chat
           ? `in ${chat.title}`
           : `in ${res.searched} of the ${res.allowedChats} chat${res.allowedChats === 1 ? "" : "s"} you may read${
-              res.allowedChats > res.searched && !res.stopped ? " (the most recently active ones; name a chat to search another)" : ""
+              res.allowedChats > res.searched + res.failed.length && !res.stopped ? " (the most recently active ones; name a chat to search another)" : ""
             }`;
         const tail: string[] = [];
+        if (res.failed.length) {
+          const shown = res.failed.slice(0, 10).map((f) => `${f.chat.title} (${f.error.replace(/\.$/, "")})`);
+          if (res.failed.length > shown.length) shown.push(`and ${res.failed.length - shown.length} more`);
+          tail.push(`Couldn't search ${res.failed.length} chat${res.failed.length === 1 ? "" : "s"}: ${shown.join("; ")}.`);
+        }
         if (res.more) tail.push("More matches exist; narrow the search or raise limit (max 200).");
         if (res.stopped) {
           tail.push(`${res.stopped} Not searched yet: ${res.notSearched.map((c) => `${c.title} (id ${c.id})`).join("; ")}. Search them later, one chat at a time.`);
@@ -460,7 +501,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
     async (args) =>
       run(async () => {
         const policy = svc.config();
-        const folderList = await svc.folders();
+        const folderList = await svc.folders(true);
         let list: ChatInfo[];
         let total: number;
         let header: string;
@@ -470,7 +511,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           total = list.length;
           header = `Reviewing ${list.length} chosen chat${list.length === 1 ? "" : "s"}.`;
         } else {
-          const all = await svc.chats(args.offset === 0);
+          const all = await svc.chats(false, args.offset === 0 ? FRESH_MS : undefined);
           const wanted = all.filter(
             (c) =>
               (args.types === "groups" ? c.kind === "group" || c.kind === "supergroup" : args.types === "channels" ? c.kind === "channel" : ["group", "supergroup", "channel"].includes(c.kind)) &&
@@ -496,6 +537,13 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           }. This page: ${list.length ? `${args.offset + 1}–${args.offset + list.length}` : "empty"}.`;
         }
 
+        // Samples are message content: decide on each chat as it is now (muted or archived in the app counts).
+        const current = args.samples > 0 ? await svc.currentStates(list.filter((c) => !contentBlocked(c))) : undefined;
+        const mayRead = (chat: ChatInfo) => {
+          const c = current ? current.get(chat.id) : chat;
+          return Boolean(c) && checkAccess(c!, policy, folderList).allowed;
+        };
+
         // Fetch details a few at a time, and stop early rather than run into Telegram's rate limits or the call timeout.
         // The deadline also cuts off a chat whose requests are still waiting: its details finish in the background
         // and are remembered for the next call.
@@ -513,7 +561,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
                 svc.reviewInfo(chat, {
                   samples: args.samples,
                   myActivity: args.my_activity,
-                  readable: checkAccess(chat, policy, folderList).allowed,
+                  readable: mayRead(chat),
                 }),
                 Math.max(0, deadline - Date.now()),
                 "review time budget",
@@ -622,8 +670,8 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         if (!resolved.length && !args.folders.length) return `Nothing to allow. ${BLOCKED_REASON} Skipped: ${skipped.join("; ")}.`;
         const folderNames = args.folders.map((f) => f.trim());
         if (folderNames.length) {
-          const existing = new Set((await svc.folders(true)).map((f) => f.title.trim().toLowerCase()));
-          const missing = folderNames.filter((f) => !existing.has(f.toLowerCase()));
+          const existing = new Set((await svc.folders(true)).map((f) => nameKey(f.title)));
+          const missing = folderNames.filter((f) => !existing.has(nameKey(f)));
           if (missing.length) throw new UserFacingError(`No Telegram folder named ${missing.map((m) => `"${m}"`).join(", ")}. list_folders shows the names.`);
         }
         const what = [...resolved.map((c) => `"${c.title}"`), ...folderNames.map((f) => `every chat in the folder "${f}"`)].join(", ");
@@ -648,7 +696,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
             added.push(`chat ${describeChat(chat)}`);
           }
           for (const f of folderNames) {
-            if (!c.allow.folders.some((x) => x.toLowerCase() === f.toLowerCase())) c.allow.folders.push(f);
+            if (!c.allow.folders.some((x) => nameKey(x) === nameKey(f))) c.allow.folders.push(f);
             added.push(`folder "${f}"`);
           }
         });
@@ -678,13 +726,13 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
             const target = chats.find((ch) => ch.id === ref.trim()) ?? chats.find((ch) => chatMatchesRef(ch, ref));
             const before = c.allow.chats.length;
             c.allow.chats = c.allow.chats.filter(
-              (entry) => entry.trim().toLowerCase() !== ref.trim().toLowerCase() && !(target && allowEntryMatches(target, entry)),
+              (entry) => nameKey(entry) !== nameKey(ref) && !(target && allowEntryMatches(target, entry)),
             );
             removed.push(before !== c.allow.chats.length ? `chat "${ref}"` : `chat "${ref}" (was not on the list)`);
           }
           for (const f of args.folders) {
             const before = c.allow.folders.length;
-            c.allow.folders = c.allow.folders.filter((x) => x.trim().toLowerCase() !== f.trim().toLowerCase());
+            c.allow.folders = c.allow.folders.filter((x) => nameKey(x) !== nameKey(f));
             removed.push(before !== c.allow.folders.length ? `folder "${f}"` : `folder "${f}" (was not on the list)`);
           }
         });
@@ -699,6 +747,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
 
 /** send_digest: the AI writes the text, but the chat it goes to is set only in the terminal. */
 function registerDeliveryTool(server: McpServer, svc: TelegramService): void {
+  const run = (fn: () => Promise<string>) => runTool(fn, svc);
   server.registerTool(
     "send_digest",
     {
@@ -721,6 +770,7 @@ function registerDeliveryTool(server: McpServer, svc: TelegramService): void {
         const { parts, dropped } = splitDigest(args.text);
         if (!parts.length) throw new UserFacingError("The digest is empty.");
         const res = await svc.deliver(delivery.chat, parts.map(toTelegramHtml));
+        if (res.stopped) return `Sent ${res.sent} of ${parts.length} messages to ${res.title}, then stopped: ${res.stopped}.`;
         const more = dropped ? ` ${dropped} more part${dropped === 1 ? " was" : "s were"} not sent because the digest is too long; send a shorter one.` : "";
         return `Sent the digest to ${res.title} as ${res.sent} message${res.sent === 1 ? "" : "s"}.${more}`;
       }),
@@ -757,12 +807,44 @@ function reportEach(verb: string, r: Awaited<ReturnType<typeof eachChat>>): stri
 }
 
 function registerWriteTools(server: McpServer, svc: TelegramService): void {
+  const run = (fn: () => Promise<string>) => runTool(fn, svc);
   const chatsParam = z.array(z.string().min(1)).min(1).max(100).describe("Chats: id, @username, t.me link or name.");
   /** `write-tools off` in the terminal takes effect at once, not only after the server restarts. */
   const writeAllowed = () => {
     if (!svc.config().write_tools) {
       throw new UserFacingError(`Tools that change Telegram are turned off. The user can turn them on in a terminal: ${cliCommand("write-tools on")}`);
     }
+  };
+
+  /**
+   * Unmuting or unarchiving can bring a chat into a folder Claude may read, through the folder's "exclude muted" or
+   * "exclude archived" option. That widens what Claude may read, so the person confirms it directly, as when a chat
+   * is added to such a folder. Decided on the chats as they are now in Telegram.
+   */
+  const confirmWidening = async (
+    ctx: unknown,
+    chats: ChatInfo[],
+    change: (c: ChatInfo) => ChatInfo,
+    doing: (names: string) => string,
+  ): Promise<{ pending: ReturnType<typeof inputRequired> } | { refused: string } | undefined> => {
+    const cfg = svc.config();
+    if (cfg.allow_all) return undefined; // every chat Claude could read is readable already
+    const folderList = await svc.folders(true);
+    const current = await svc.currentStates(chats.filter((c) => !contentBlocked(c)));
+    const opened = [...current.values()].filter((c) => !checkAccess(c, cfg, folderList).allowed && checkAccess(change(c), cfg, folderList).allowed);
+    if (!opened.length) return undefined;
+    const names = opened.map((c) => `"${c.title}"`).join(", ");
+    const them = opened.length === 1 ? "it" : "them";
+    const answer = await askUser(server, ctx, "widen", `${doing(names)} would let Claude read ${them}: a folder Claude may read would then include ${them}. Go ahead?`, {
+      direct: true,
+    });
+    if ("pending" in answer) return { pending: answer.pending };
+    if (answer.ok) return undefined;
+    return {
+      refused: answer.noPrompt
+        ? `Nothing was changed: ${doing(names).charAt(0).toLowerCase()}${doing(names).slice(1)} would let Claude read ${them}, because a folder Claude may read would then include ${them}, and ${answer.reason}. The user can do it in Telegram.`
+        : `Nothing was changed: ${answer.reason}.`,
+    };
   };
 
   server.registerTool(
@@ -791,14 +873,25 @@ function registerWriteTools(server: McpServer, svc: TelegramService): void {
       inputSchema: z.object({ chats: chatsParam, archived: z.boolean().default(true) }),
       annotations: { title: "Archive or unarchive chats", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async (args) =>
-      run(async () => {
+    async (args, ctx) => {
+      let pending: ReturnType<typeof inputRequired> | undefined;
+      const result = await run(async () => {
         writeAllowed();
         const chats = [];
         for (const ref of args.chats) chats.push(await svc.resolveAny(ref));
+        if (!args.archived) {
+          const check = await confirmWidening(ctx, chats, (c) => ({ ...c, archived: false }), (names) => `Unarchiving ${names}`);
+          if (check && "pending" in check) {
+            pending = check.pending;
+            return "";
+          }
+          if (check) return check.refused;
+        }
         await svc.setArchived(chats, args.archived);
         return `${args.archived ? "Archived" : "Unarchived"}: ${chats.map((c) => c.title).join(", ")}.`;
-      }),
+      });
+      return pending ?? result;
+    },
   );
 
   server.registerTool(
@@ -809,15 +902,27 @@ function registerWriteTools(server: McpServer, svc: TelegramService): void {
       inputSchema: z.object({ chats: chatsParam, duration: z.string().default("forever") }),
       annotations: { title: "Mute or unmute chats", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async (args) =>
-      run(async () => {
+    async (args, ctx) => {
+      let pending: ReturnType<typeof inputRequired> | undefined;
+      const result = await run(async () => {
         writeAllowed();
         const seconds = parseDuration(args.duration);
         const chats = [];
         for (const ref of args.chats) chats.push(await svc.resolveAny(ref));
+        // Anything but "forever" unmutes the chat, now or when the mute ends.
+        if (seconds !== Number.POSITIVE_INFINITY) {
+          const check = await confirmWidening(ctx, chats, (c) => ({ ...c, muted: false }), (names) => `Unmuting ${names}, now or when the mute ends,`);
+          if (check && "pending" in check) {
+            pending = check.pending;
+            return "";
+          }
+          if (check) return check.refused;
+        }
         const what = seconds === 0 ? "Unmuted" : seconds === Number.POSITIVE_INFINITY ? "Muted forever" : `Muted for ${args.duration}`;
         return reportEach(what, await eachChat(chats, (chat) => svc.setMuted(chat, seconds)));
-      }),
+      });
+      return pending ?? result;
+    },
   );
 
   server.registerTool(
@@ -836,10 +941,11 @@ function registerWriteTools(server: McpServer, svc: TelegramService): void {
         for (const ref of args.chats) chats.push(await svc.resolveAny(ref));
         // A folder on the allow list opens every chat in it, so adding to it widens access: ask the person.
         const cfg = svc.config();
-        const wanted = args.folder.trim().toLowerCase();
-        if (!cfg.allow_all && cfg.allow.folders.some((f) => f.trim().toLowerCase() === wanted)) {
-          const folderList = await svc.folders();
-          const opened = chats.filter((c) => !contentBlocked(c) && !checkAccess(c, cfg, folderList).allowed);
+        if (!cfg.allow_all && cfg.allow.folders.some((f) => nameKey(f) === nameKey(args.folder))) {
+          const folderList = await svc.folders(true);
+          // Decided on the chats as they are now: one muted or archived in the app may not be readable any more.
+          const current = await svc.currentStates(chats.filter((c) => !contentBlocked(c)));
+          const opened = [...current.values()].filter((c) => !checkAccess(c, cfg, folderList).allowed);
           if (opened.length) {
             const names = opened.map((c) => `"${c.title}"`).join(", ");
             const answer = await askUser(server, ctx, "folder", `Add ${names} to "${args.folder.trim()}"? Claude may read every chat in that folder.`, { direct: true });

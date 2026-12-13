@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type ChatInfo, type FolderInfo, allowEntryMatches, chatLink, checkAccess, chatMatchesRef, contentBlocked, folderContains, idsFromRef, policyAllows, resolveChat, usernameFromRef } from "../src/access.js";
+import { type ChatInfo, type FolderInfo, allowEntryMatches, chatLink, checkAccess, chatMatchesRef, contentBlocked, folderContains, idsFromRef, nameKey, policyAllows, resolveChat, usernameFromRef } from "../src/access.js";
 import { ConfigStore, configDir, defaultConfig } from "../src/config.js";
 import { checkDeliveryChat, splitDigest, toTelegramHtml } from "../src/deliver.js";
 import { describeMedia, isChannelAutoForward, normalizeMessage, renderChat } from "../src/format.js";
@@ -124,6 +124,13 @@ describe("folders and access", () => {
     expect(folderContains(folder({ contacts: true }), chat({ kind: "user", isContact: true }))).toBe(true);
     expect(folderContains(folder({ nonContacts: true }), chat({ kind: "user", isContact: true }))).toBe(false);
     expect(folderContains(folder({ shared: true, groups: true }), chat())).toBe(false);
+  });
+  it("compares folder names one way: case, spaces and look-alike characters don't matter", () => {
+    expect(nameKey("  Ｍｙ   Ｄｉｇｅｓｔ ")).toBe("my digest");
+    expect(nameKey("DIGEST")).toBe(nameKey("digest"));
+    expect(nameKey("Digest")).not.toBe(nameKey("Digests"));
+    const cfg = { ...defaultConfig(), allow: { folders: ["My  Digest"], chats: [] } };
+    expect(policyAllows(chat(), cfg, [folder({ title: "Ｍｙ Ｄｉｇｅｓｔ", groups: true })]).allowed).toBe(true);
   });
   it("allows via folder, chat entry or allow_all", () => {
     const cfg = defaultConfig();

@@ -2079,9 +2079,9 @@ var require_cifrante_node = __commonJS({
     function nativeEqual(a, b) {
       return a.length === b.length && (0, node_crypto.timingSafeEqual)(a, b);
     }
-    function callbackBytes(run2) {
+    function callbackBytes(run) {
       return new Promise((resolve, reject) => {
-        run2((error62, derived2) => {
+        run((error62, derived2) => {
           if (error62) reject(error62);
           else resolve(ArrayBuffer.isView(derived2) ? Uint8Array.from(derived2) : new Uint8Array(derived2));
         });
@@ -3557,7 +3557,7 @@ var require_cifrante_node = __commonJS({
         memory.fill(0, inputOffset, inputOffset + inputUsed);
         inputUsed = 0;
       }
-      function run2(source2, operation) {
+      function run(source2, operation) {
         try {
           memory.set(source2, stateOffset);
           return operation();
@@ -3625,7 +3625,7 @@ var require_cifrante_node = __commonJS({
       }
       function prepareGcm() {
         if (gcmReady) return;
-        run2(state, () => {
+        run(state, () => {
           check$1(engine.gcm_prepare());
           state.set(memory.subarray(stateOffset, stateOffset + stateSize));
         });
@@ -3645,7 +3645,7 @@ var require_cifrante_node = __commonJS({
           const operation = operations[mode][decrypt2 ? 1 : 0];
           let output2;
           try {
-            return run2(cipherState, () => {
+            return run(cipherState, () => {
               memory.set(iv, ivOffset);
               if (target === void 0 && data.length <= inputCapacity) output2 = updateSingle(data, operation);
               else {
@@ -3692,7 +3692,7 @@ var require_cifrante_node = __commonJS({
           prepareGcm();
           const ciphertext = new Uint8Array(data.length);
           try {
-            return run2(state, () => {
+            return run(state, () => {
               beginGcm(nonce, aad);
               update(data, engine.gcm_encrypt, ciphertext);
               return {
@@ -3727,7 +3727,7 @@ var require_cifrante_node = __commonJS({
           prepareGcm();
           let output2;
           try {
-            return run2(state, () => {
+            return run(state, () => {
               beginGcm(nonce, aad);
               update(data, engine.gcm_authenticate);
               verify2(expected);
@@ -4594,13 +4594,13 @@ var require_cifrante_node = __commonJS({
           accelerate(data, initial, decrypt2, fit(output2, data.length));
           return output2;
         }
-        const run2 = decrypt2 ? accelerated.decryptAsync : accelerated.encryptAsync;
+        const run = decrypt2 ? accelerated.decryptAsync : accelerated.encryptAsync;
         let iv = initial;
         try {
           for (let offset = 0; offset < data.length; offset += OFFLOAD_SLICE) {
             const end = Math.min(offset + OFFLOAD_SLICE, data.length);
             const tail = data.slice(end - 16, end);
-            await run2(secret, iv, data.subarray(offset, end), output2.subarray(offset, end));
+            await run(secret, iv, data.subarray(offset, end), output2.subarray(offset, end));
             guard();
             if (end < data.length) iv = continuation(tail, output2, end, decrypt2);
           }
@@ -6269,14 +6269,14 @@ ${(encodeBase64(der).match(/.{1,64}/g) ?? []).join("\n")}
       shared: /* @__PURE__ */ Object.assign(shared2, { sync: sharedSync })
     };
     var reserve$2 = /* @__PURE__ */ growable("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hISENwAAIAdBCGoiB0HAAEcNAAtBACEHA0AgACAHakIANwAAIAdBCGoiB0HYAUkNAAsgAEEBNgLUAQsgAkGAAWokAAvzBwESfyMAQcACayICJAAgAkEANgKgAUEEIQMDQCACQaABaiADakEANgIAIANBBGoiA0EoRw0ACyACQQE2AsgBIAJByAFqIQRBLCEDA0AgAkGgAWogA2pBADYCACADQQRqIgNB0ABHDQALIAJBATYC8AEgAkHwAWohBUHUACEDA0AgAkGgAWogA2pBADYCACADQQRqIgNB+ABHDQALIAJBADYCmAIgAkGYAmohBkH8ACEDA0AgAkGgAWogA2pBADYCACADQQRqIgNBoAFHDQALQaCKBCEHQciKBCEIQfCKBCEJQZiLBCEKQQAhCwNAIAJBADYCACABIAtBAXZqLQAAIQxBBCEDA0AgAiADakEANgIAIANBBGoiA0EoRw0ACyACQQE2AihBLCEDA0AgAiADakEANgIAIANBBGoiA0HQAEcNAAsgAkEBNgJQQdQAIQMDQCACIANqQQA2AgAgA0EEaiIDQfgARw0ACyACQQA2AnhB/AAhAwNAIAIgA2pBADYCACADQQRqIgNBoAFHDQALIAwgC0ECdEEEcXZBD3EhDUEBIQ4gCiEPIAkhECAIIREgByESA0AgDiANc0F/akEfdSEDQQAhDANAIAIgDGoiEyASIAxqKAIAIBMoAgAiE3MgA3EgE3M2AgAgDEEEaiIMQShHDQALQQAhDANAIAIgDGpBKGoiEyARIAxqKAIAIBMoAgAiE3MgA3EgE3M2AgAgDEEEaiIMQShHDQALQQAhDANAIAIgDGpB0ABqIhMgECAMaigCACATKAIAIhNzIANxIBNzNgIAIAxBBGoiDEEoRw0AC0EAIQwDQCACIAxqQfgAaiITIA8gDGooAgAgEygCACITcyADcSATczYCACAMQQRqIgxBKEcNAAsgD0GgAWohDyAQQaABaiEQIBFBoAFqIREgEkGgAWohEiAOQQFqIg5BEEcNAAsgCkGAFGohCiAJQYAUaiEJIAhBgBRqIQggB0GAFGohByACQaABaiACQaABaiACEAwgC0EBaiILQcAARw0AC0EAIQMDQCAAIANqIAJBoAFqIANqKAIANgIAIANBBGoiA0EoRw0ACyAAQShqIQxBACEDA0AgDCADaiAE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IQRBACEBA0AgASACQbACaiAEai0AAHIhASAEQQFqIgRBIEcNAAtBACEEA0AgAkGwAmogBGpCADcDACAEQQhqIgRBH00NAAtBfyEEIAFBf2pBgAJxRQ0BIAAgAEGwhwQQEAsgAkGAAmogABARQQAhBEEAIQEDQCABIAJBgAJqIARqLQAAciEBIARBAWoiBEEgRw0AC0EAIQQDQCACQYACaiAEakIANwMAIARBCGoiBEEfTQ0AC0F/IQQCQCABQX9qQYACcUUNACADQQBIDQELIAJBgAJqIAAQEUEAIQQgAi0AgAIhAQNAIAJBgAJqIARqQgA3AwAgBEEIaiIEQSBJDQALAkAgAUEBcSAGRg0AQQAhBANAIAAgBGoiAUEAIAEoAgBrNgIAIARBBGoiBEEoRw0ACwsgAEH4AGogACAFEBBBACEECyACQdACaiQAIAQLgQUBA38jAEGwA2siAyQAQQAhBANAIANBgANqIARqIAEgBGoiBUEoaigCACAFKAIAazYCACAEQQRqIgRBKEcNAAtBACEEA0AgAyAEaiACIARqIgVBKGooAgAgBSgCAGs2AgAgBEEEaiIEQShHDQALIANBgANqIANBgANqIAMQEEEAIQQDQCADQdACaiAEaiABIARqIgUoAgAgBUEoaigCAGo2AgAgBEEEaiIEQShHDQALQQAhBANAIAMgBGogAiAEaiIFKAIAIAVBKGooAgBqNgIAIARBBGoiBEEoRw0ACyADQdACaiADQdACaiADEBAgA0GgAmogAUH4AGogAkH4AGoQECADQaACaiADQaACakGAhwQQECADQfABaiABQdAAaiACQdAAahAQQQAhBANAIANB8AFqIARqIgIgAigCAEEBdDYCACAEQQRqIgRBKEcNAAtBACEEA0AgA0HAAWogBGogA0HQAmogBGooAgAgA0GAA2ogBGooAgBrNgIAIARBBGoiBEEoRw0AC0EAIQQDQCADQZABaiAEaiADQfABaiAEaigCACADQaACaiAEaigCAGs2AgAgBEEEaiIEQShHDQALQQAhBANAIANB4ABqIARqIANBoAJqIARqKAIAIANB8AFqIARqKAIAajYCACAEQQRqIgRBKEcNAAtBACEEA0AgA0EwaiAEaiADQYADaiAEaigCACADQdACaiAEaigCAGo2AgAgBEEEaiIEQShHDQALIAAgA0HAAWogA0GQAWoQECAAQShqIANB4ABqIANBMGoQECAAQfgAaiADQcABaiADQTBqEBAgAEHQAGogA0GQAWogA0HgAGoQECADQbADaiQAC7sDAQN/IwBBgANrIgIkACACQdACaiABEA8gAkGgAmogAUEoahAPIAJB8AFqIAFB0ABqEA9BACEDA0AgAkHwAWogA2oiBCAEKAIAQQF0NgIAIANBBGoiA0EoRw0AC0EAIQMDQCACQTBqIANqIAJBoAJqIANqKAIAIAJB0AJqIANqKAIAajYCACADQQRqIgNBKEcNAAtBACEDA0AgAiADaiABIANqIgRBKGooAgAgBCgCAGo2AgAgA0EEaiIDQShHDQALIAIgAhAPQQAhAwNAIAJBwAFqIANqIAJBMGogA2ooAgAgAiADaigCAGs2AgAgA0EEaiIDQShHDQALQQAhAwNAIAJB4ABqIANqIAJB0AJqIANqKAIAIAJBoAJqIANqKAIAazYCACADQQRqIgNBKEcNAAtBACEDA0AgAkGQAWogA2ogAkHgAGogA2ooAgAgAkHwAWogA2ooAgBqNgIAIANBBGoiA0EoRw0ACyAAIAJBwAFqIAJBkAFqEBAgAEEoaiACQeAAaiACQTBqEBAgAEH4AGogAkHAAWogAkEwahAQIABB0ABqIAJBkAFqIAJB4ABqEBAgAkGAA2okAAuTBQEBfyMAQfABayIDJAAgA0HAAWogAhAPIANB4ABqIANBwAFqEA8gA0HgAGogA0HgAGoQDyADQZABaiADQeAAaiACEBAgASADQZABaiADQcABahAQIANB4ABqIAEQDyADQeAAaiADQeAAaiADQZABahAQIANBMGogA0HgAGoQD0EEIQIDQCADQTBqIANBMGoQDyACQX9qIgINAAsgA0EwaiADQTBqIANB4ABqEBAgAyADQTBqEA9BCSECA0AgAyADEA8gAkF/aiICDQALIAMgAyADQTBqEBAgA0HAAWogAxAPQRMhAgNAIANBwAFqIANBwAFqEA8gAkF/aiICDQALIANBwAFqIANBwAFqIAMQECADQcABaiADQcABahAPQQkhAgNAIANBwAFqIANBwAFqEA8gAkF/aiICDQALIANBMGogA0HAAWogA0EwahAQIAMgA0EwahAPQTEhAgNAIAMgAxAPIAJBf2oiAg0ACyADIAMgA0EwahAQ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God8Ig1CGYd8IgxCGod8IgtCGYd8IgpCGod8IglCGYd8IghCGod8IgdCGYd8IgZCGod8IgVCGYdCE358IQ4gDUL///8PgyENIAxC////H4MhDCALQv///w+DIQsgCkL///8fgyEKIAlC////D4MhCSAIQv///x+DIQggB0L///8PgyEHIAZC////H4MhBiAFQv///w+DIQUgBEEBcSEDQQAhBCADDQALIAIgBTcDmAEgAiAGNwOQASACIAc3A4gBIAIgCDcDgAEgAiAJNwN4IAIgCjcDcCACIAs3A2ggAiAMNwNgIAIgDTcDWCACIA43A1AgAiAOQhN8Ig43AwBBCCEEA0AgAiAEaiACQdAAaiAEaikDADcDACAEQQhqIgRB0ABHDQALQVwhBCACIQMDQCADQQhqIgEgASkDACAOIARBpIAEajUCACIFhyIGfCIHNwMAIAMgDiAGIAWGfTcDACABIQMgByEOIARBBGoiBA0ACyACIAIpA0giDkL///8PgzcDSEIAIA5CGYd9IQVBACEEA0AgAkHQAGogBGoiAyACIARqKQMAIAMpAwAiDoUgBYMgDoU3AwAgBEEIaiIEQdAARw0AC0EAIQQDQCAAIARqQQA6AAAgBEEBaiIEQSBHDQALQQAhAwNAIAJB0ABqIANBA3RqKQMAIANBAnQoArCABCIEQQdxrYYhByAAIARBA3YiAWohBCABQQFqrSEIQgAhBUIAIQ4CQANAIAQgBC0AACAHIAWIp3I6AAAgDkIDVg0BIAggDnwhBiAFQgh8IQUgBEEBaiEEIA5CAXwhDiAGQiBUDQALCyADQQFqIgNBCkcNAAtBACEEA0AgAkHQAGogBGpCADcDACAEQQhqIgRB0ABJDQALQQAhBANAIAIgBGpCADcDACAEQQhqIgRB0ABJDQALIAJBoAFqJAAL3hIBLH4gASkDeCECIAEpA3AhAyABKQNoIQQgASkDYCEFIAEpA1ghBiABKQNQIQcgASkDSCEIIAEpA0AhCSABKQM4IQogASkDMCELIAEpAyghDCABKQMgIQ0gASkDGCEOIAEpAxAhDyABKQMIIRAgASkDACERQYB8IQEgACkDOCISIRMgACkDMCIUIRUgACkDKCIWIRcgACkDICIYIRkgACkDGCIaIRsgACkDECIcIR0gACkDCCIeIR8gACkDACIgISEDQCAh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");
-    function call(message, run2) {
+    function call(message, run) {
       const reserved = reserve$2(128 + message.length);
       if (reserved === void 0) return;
       const { exports: exports3, base } = reserved;
       const memory = new Uint8Array(exports3.memory.buffer);
       memory.set(message, base + 128);
       try {
-        return run2(exports3, memory, base, base + 128);
+        return run(exports3, memory, base, base + 128);
       } finally {
         memory.fill(0, base, base + 128 + message.length);
       }
@@ -6693,7 +6693,7 @@ ${(encodeBase64(der).match(/.{1,64}/g) ?? []).join("\n")}
       if (reserved === void 0) return;
       const size = reserved.exports.state_size();
       let state = new Uint8Array(size);
-      function run2(extra, operation) {
+      function run(extra, operation) {
         const reserved2 = reserve$1(size + extra);
         if (reserved2 === void 0) throw new UnsupportedError("Unable to reserve WebAssembly memory");
         const { exports: exports3, base } = reserved2;
@@ -6707,14 +6707,14 @@ ${(encodeBase64(der).match(/.{1,64}/g) ?? []).join("\n")}
           memory.fill(0, base, base + size + extra);
         }
       }
-      run2(64 + aad.length, (exports3, memory, base) => {
+      run(64 + aad.length, (exports3, memory, base) => {
         memory.set(key2, base + size);
         memory.set(nonce, base + size + 32);
         memory.set(aad, base + size + 64);
         exports3.init(base, base + size, base + size + 32, base + size + 64, aad.length);
       });
       function finish() {
-        const tag = run2(16, (exports3, memory, base) => {
+        const tag = run(16, (exports3, memory, base) => {
           exports3.final(base, base + size);
           return memory.slice(base + size, base + size + 16);
         });
@@ -6723,7 +6723,7 @@ ${(encodeBase64(der).match(/.{1,64}/g) ?? []).join("\n")}
       }
       return {
         update(input2, output2) {
-          run2(input2.length * 2, (exports3, memory, base) => {
+          run(input2.length * 2, (exports3, memory, base) => {
             memory.set(input2, base + size);
             exports3.update(base, base + size, base + size + input2.length, input2.length, decrypting ? 1 : 0);
             output2.set(memory.subarray(base + size + input2.length, base + size + 2 * input2.length));
@@ -7023,7 +7023,7 @@ ${(encodeBase64(der).match(/.{1,64}/g) ?? []).join("\n")}
           tag: toBinary(data.tag)
         };
       }
-      function run2(state, source2, target) {
+      function run(state, source2, target) {
         for (let offset = 0; offset < source2.length; offset += CHUNK$1) state.update(source2.subarray(offset, offset + CHUNK$1), target.subarray(offset, offset + CHUNK$1));
       }
       async function runAsync(state, source2, target, guard) {
@@ -7047,7 +7047,7 @@ ${(encodeBase64(der).match(/.{1,64}/g) ?? []).join("\n")}
           const source2 = input2(data);
           const ciphertext = new Uint8Array(source2.length);
           const state = session(nonce, aad, false);
-          run2(state, source2, ciphertext);
+          run(state, source2, ciphertext);
           return {
             ciphertext,
             tag: state.seal()
@@ -7059,7 +7059,7 @@ ${(encodeBase64(der).match(/.{1,64}/g) ?? []).join("\n")}
           const { ciphertext, tag } = sealed(data);
           const plaintext = new Uint8Array(ciphertext.length);
           const state = session(nonce, aad, true);
-          run2(state, ciphertext, plaintext);
+          run(state, ciphertext, plaintext);
           return verified(state, tag, plaintext);
         },
         async encrypt(data, options) {
@@ -7482,29 +7482,29 @@ ${(encodeBase64(der).match(/.{1,64}/g) ?? []).join("\n")}
       const result = [];
       for (let i = 0; i < lengths.length; ) {
         const value = lengths[i];
-        let run2 = 1;
-        while (i + run2 < lengths.length && lengths[i + run2] === value) run2++;
-        i += run2;
+        let run = 1;
+        while (i + run < lengths.length && lengths[i + run] === value) run++;
+        i += run;
         if (value === 0) {
-          while (run2 >= 11) {
-            const n = Math.min(run2, 138);
+          while (run >= 11) {
+            const n = Math.min(run, 138);
             result.push([18, n - 11]);
-            run2 -= n;
+            run -= n;
           }
-          if (run2 >= 3) {
-            result.push([17, run2 - 3]);
-            run2 = 0;
+          if (run >= 3) {
+            result.push([17, run - 3]);
+            run = 0;
           }
         } else {
           result.push([value, 0]);
-          run2--;
-          while (run2 >= 3) {
-            const n = Math.min(run2, 6);
+          run--;
+          while (run >= 3) {
+            const n = Math.min(run, 6);
             result.push([16, n - 3]);
-            run2 -= n;
+            run -= n;
           }
         }
-        for (; run2 > 0; run2--) result.push([value, 0]);
+        for (; run > 0; run--) result.push([value, 0]);
       }
       return result;
     }
@@ -8073,9 +8073,9 @@ ${(encodeBase64(der).match(/.{1,64}/g) ?? []).join("\n")}
     }
     function create(format) {
       const { encode: encode4, decode: decode4 } = containers[format];
-      function named(run2) {
+      function named(run) {
         try {
-          return run2();
+          return run();
         } catch (error62) {
           if (error62 instanceof InvalidInputError && error62.message === "Invalid compressed data") throw new InvalidInputError(`Invalid ${format} data`);
           throw error62;
@@ -33794,15 +33794,15 @@ var require_Session = __commonJS({
         }
         this.endRun();
         this.connection = connection;
-        const run2 = {
+        const run = {
           abort: new AbortController(),
           ready: new require_extensions_Deferred.default()
         };
-        run2.ready.promise.catch(() => {
+        run.ready.promise.catch(() => {
         });
-        this.run = run2;
-        this.supervise(run2, connection);
-        await run2.ready.promise;
+        this.run = run;
+        this.supervise(run, connection);
+        await run.ready.promise;
         return true;
       }
       async disconnect() {
@@ -33841,8 +33841,8 @@ var require_Session = __commonJS({
         state.reject(reason);
         state.finished.resolve();
       }
-      async supervise(run2, connection) {
-        const signal = run2.abort.signal;
+      async supervise(run, connection) {
+        const signal = run.abort.signal;
         let established = false;
         this.setStatus("connecting");
         while (!signal.aborted) {
@@ -33877,7 +33877,7 @@ var require_Session = __commonJS({
           if (established) {
             this.probeUnanswered();
             Promise.resolve(this.opts.autoReconnectCallback?.()).catch((error62) => this.log.error(`Reconnect handler failed for dc ${this.dcId}`, error62));
-          } else run2.ready.resolve();
+          } else run.ready.resolve();
           established = true;
           const closed = await link.closed;
           if (this.link === link) this.link = void 0;
@@ -34043,9 +34043,9 @@ var require_Session = __commonJS({
       }
       stop(error62, reason, broken) {
         const wasDead = this.status === "dead";
-        const run2 = this.run;
+        const run = this.run;
         this.status = "dead";
-        run2?.ready.reject(error62);
+        run?.ready.reject(error62);
         this.endRun();
         const link = this.link;
         this.link = void 0;
@@ -34057,10 +34057,10 @@ var require_Session = __commonJS({
         this.failAll(error62);
       }
       endRun() {
-        const run2 = this.run;
+        const run = this.run;
         this.run = void 0;
-        run2?.abort.abort();
-        run2?.ready.reject(/* @__PURE__ */ new Error("Connection attempt cancelled"));
+        run?.abort.abort();
+        run?.ready.reject(/* @__PURE__ */ new Error("Connection attempt cancelled"));
       }
       async wait(ms, signal) {
         if (ms <= 0) return !signal.aborted;
@@ -36509,12 +36509,12 @@ var require_ChannelScheduler = __commonJS({
           requestInterval: this.gap
         };
       }
-      schedule(channelId, run2) {
+      schedule(channelId, run) {
         if (!this.running) return Promise.reject(new ChannelPollCancelledError());
         return new Promise((resolve, reject) => {
           this.queue.push({
             channelId,
-            run: run2,
+            run,
             resolve,
             reject
           });
@@ -50667,8 +50667,8 @@ var require_ClientUpdates = __commonJS({
         return () => this.remove(middleware);
       }
       on(target, handler, options = {}) {
-        const run2 = compose(handler);
-        if (typeof target !== "string" && !Array.isArray(target)) return this.register(this.builderMiddleware(target, run2, options), handler, options.independent);
+        const run = compose(handler);
+        if (typeof target !== "string" && !Array.isArray(target)) return this.register(this.builderMiddleware(target, run, options), handler, options.independent);
         const names = new Set((Array.isArray(target) ? target : [target]).map((name) => name.charAt(0).toLowerCase() + name.slice(1)));
         const matchesChat = this.chatMatcher(options);
         return this.register(async (update, next) => {
@@ -50676,7 +50676,7 @@ var require_ClientUpdates = __commonJS({
           if (!name || !names.has(name)) return next();
           if (!await matchesChat(update)) return next();
           if (options.func && !await options.func(update)) return next();
-          await run2(update, next);
+          await run(update, next);
         }, handler, options.independent);
       }
       watch(chats, handler, options = {}) {
@@ -50970,7 +50970,7 @@ var require_ClientUpdates = __commonJS({
           return options.blacklistChats ? !listed : listed;
         };
       }
-      builderMiddleware(builder, run2, options) {
+      builderMiddleware(builder, run, options) {
         const matchesChat = this.chatMatcher(options);
         builder.client = this.client;
         return async (update, next) => {
@@ -50987,7 +50987,7 @@ var require_ClientUpdates = __commonJS({
           if (!await builder.filter(event)) return next();
           if (!await matchesChat(update)) return next();
           if (options.func && !await options.func(update)) return next();
-          await run2(event, next);
+          await run(event, next);
         };
       }
     };
@@ -51002,13 +51002,13 @@ var require_ClientUpdates = __commonJS({
     }
     async function runChain(handlers, update, next) {
       let last = -1;
-      const run2 = async (index) => {
+      const run = async (index) => {
         if (index <= last) throw new Error("next() called multiple times");
         last = index;
         if (index >= handlers.length) return next();
-        await handlers[index](update, () => run2(index + 1));
+        await handlers[index](update, () => run(index + 1));
       };
-      await run2(0);
+      await run(0);
     }
     function watchController() {
       const controller = new AbortController();
@@ -73635,7 +73635,7 @@ function visit(schema, fnOrHandlers) {
     return h ? h(node2, rewritten) : node2;
   };
   const cache = /* @__PURE__ */ new Map();
-  function run2(s) {
+  function run(s) {
     const cached2 = cache.get(s);
     if (cached2 === RESOLVING) {
       return new $ZodLazy({
@@ -73661,21 +73661,21 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newShape = {};
         for (const k of keys) {
-          const mapped = run2(oldShape[k]);
+          const mapped = run(oldShape[k]);
           if (mapped !== oldShape[k])
             changed = true;
           newShape[k] = mapped;
         }
         let newCatchall = def.catchall;
         if (def.catchall) {
-          newCatchall = run2(def.catchall);
+          newCatchall = run(def.catchall);
           if (newCatchall !== def.catchall)
             changed = true;
         }
         return changed ? clone(s, { ...def, shape: newShape, catchall: newCatchall }) : s;
       }
       case "array": {
-        const mapped = run2(def.element);
+        const mapped = run(def.element);
         return mapped === def.element ? s : clone(s, { ...def, element: mapped });
       }
       case "tuple": {
@@ -73683,14 +73683,14 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newItems = [];
         for (const item of oldItems) {
-          const mapped = run2(item);
+          const mapped = run(item);
           if (mapped !== item)
             changed = true;
           newItems.push(mapped);
         }
         let newRest = def.rest;
         if (def.rest) {
-          newRest = run2(def.rest);
+          newRest = run(def.rest);
           if (newRest !== def.rest)
             changed = true;
         }
@@ -73698,12 +73698,12 @@ function visit(schema, fnOrHandlers) {
       }
       case "record":
       case "map": {
-        const newKey = run2(def.keyType);
-        const newVal = run2(def.valueType);
+        const newKey = run(def.keyType);
+        const newVal = run(def.valueType);
         return newKey === def.keyType && newVal === def.valueType ? s : clone(s, { ...def, keyType: newKey, valueType: newVal });
       }
       case "set": {
-        const newVal = run2(def.valueType);
+        const newVal = run(def.valueType);
         return newVal === def.valueType ? s : clone(s, { ...def, valueType: newVal });
       }
       case "union": {
@@ -73711,7 +73711,7 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newOptions = [];
         for (const opt of oldOptions) {
-          const mapped = run2(opt);
+          const mapped = run(opt);
           if (mapped !== opt)
             changed = true;
           newOptions.push(mapped);
@@ -73719,8 +73719,8 @@ function visit(schema, fnOrHandlers) {
         return changed ? clone(s, { ...def, options: newOptions }) : s;
       }
       case "intersection": {
-        const newLeft = run2(def.left);
-        const newRight = run2(def.right);
+        const newLeft = run(def.left);
+        const newRight = run(def.right);
         return newLeft === def.left && newRight === def.right ? s : clone(s, { ...def, left: newLeft, right: newRight });
       }
       case "optional":
@@ -73732,23 +73732,23 @@ function visit(schema, fnOrHandlers) {
       case "nonoptional":
       case "promise":
       case "success": {
-        const newInner = run2(def.innerType);
+        const newInner = run(def.innerType);
         return newInner === def.innerType ? s : clone(s, { ...def, innerType: newInner });
       }
       case "pipe": {
-        const newIn = run2(def.in);
-        const newOut = run2(def.out);
+        const newIn = run(def.in);
+        const newOut = run(def.out);
         return newIn === def.in && newOut === def.out ? s : clone(s, { ...def, in: newIn, out: newOut });
       }
       case "function": {
-        const newInput = run2(def.input);
-        const newOutput = run2(def.output);
+        const newInput = run(def.input);
+        const newOutput = run(def.output);
         return newInput === def.input && newOutput === def.output ? s : clone(s, { ...def, input: newInput, output: newOutput });
       }
       case "lazy": {
         const original = def.getter;
         const { _cachedInner, ...rest } = def;
-        return clone(s, { ...rest, getter: () => run2(original()) });
+        return clone(s, { ...rest, getter: () => run(original()) });
       }
       // A leaf by choice: `parts` are regex fragments, not data positions.
       case "template_literal":
@@ -73779,7 +73779,7 @@ function visit(schema, fnOrHandlers) {
       }
     }
   }
-  return run2(schema);
+  return run(schema);
 }
 
 // node_modules/zod/v4/classic/deep-partial.js
@@ -90506,6 +90506,7 @@ function toError(value) {
 
 // src/access.ts
 var norm = (s) => s.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+var nameKey = norm;
 function folderContains(folder, chat) {
   if (folder.excludeIds.has(chat.id)) return false;
   if (folder.includeIds.has(chat.id)) return true;
@@ -91318,7 +91319,8 @@ function folderInfoFromFilter(f, peerIdOf) {
     excludeArchived: Boolean(f.excludeArchived)
   };
 }
-var CACHE_MS = 6e4;
+var CACHE_MS = 5 * 6e4;
+var FRESH_MS = 3e4;
 var SEARCH_MAX_CHATS = 40;
 var FULL_INFO_CACHE_MS = 30 * 6e4;
 var CONNECT_TIMEOUT_MS = Number(process.env.TG_DIGEST_CONNECT_TIMEOUT_MS ?? 3e4);
@@ -91413,6 +91415,20 @@ var TelegramService = class {
     this.client = client;
     return client;
   }
+  /**
+   * The chat and folder lists are needed by almost every tool, so one wait of up to a minute that Telegram asks for
+   * while loading them is waited out once, instead of failing the tool. Longer waits are reported.
+   */
+  async waitOutOnce(load) {
+    try {
+      return await load();
+    } catch (err) {
+      const seconds = Number(String(err instanceof Error ? err.message : err).match(/slow down for (\d+) seconds/)?.[1]);
+      if (!isFlood(err) || !seconds || seconds > 60) throw err;
+      await new Promise((resolve) => setTimeout(resolve, (seconds + 1) * 1e3));
+      return load();
+    }
+  }
   /** Runs a Telegram call; on a dead login, drops the client so the next call reports it clearly. */
   async call(fn) {
     const client = await this.getClient();
@@ -91456,10 +91472,10 @@ var TelegramService = class {
     else id = String(peerOrId);
     return id ? this.names.get(id) : void 0;
   };
-  async chats(force = false) {
+  async chats(force = false, maxAgeMs = CACHE_MS) {
     this.assertReady();
-    if (!force && this.chatsCache && Date.now() - this.chatsCache.at < CACHE_MS) return this.chatsCache.chats;
-    const dialogs = await this.call((c) => c.getDialogs({ ignoreMigrated: true }));
+    if (!force && this.chatsCache && Date.now() - this.chatsCache.at < maxAgeMs) return this.chatsCache.chats;
+    const dialogs = await this.waitOutOnce(() => this.call((c) => c.getDialogs({ ignoreMigrated: true })));
     const chats = [];
     for (const d of dialogs) {
       const info = chatInfoFromDialog(d, this.selfId);
@@ -91474,7 +91490,7 @@ var TelegramService = class {
   async folders(force = false) {
     this.assertReady();
     if (!force && this.foldersCache && Date.now() - this.foldersCache.at < CACHE_MS) return this.foldersCache.folders;
-    const res = await this.call((c) => c.getDialogFilters());
+    const res = await this.waitOutOnce(() => this.call((c) => c.getDialogFilters()));
     const raw = Array.isArray(res) ? res : res?.filters ?? [];
     const folders = raw.map((f) => folderInfoFromFilter(f, this.peerIdOf)).filter((f) => Boolean(f));
     this.foldersCache = { at: Date.now(), folders, raw };
@@ -91484,8 +91500,9 @@ var TelegramService = class {
     await this.folders(true);
     return this.foldersCache?.raw ?? [];
   }
+  /** Uses the folders as they are in Telegram right now, so taking a chat out of a folder takes effect at once. */
   async access(chat) {
-    return checkAccess(chat, this.config(), await this.folders());
+    return checkAccess(chat, this.config(), await this.folders(true));
   }
   async folderNames(chat) {
     return foldersOf(chat, await this.folders());
@@ -91503,11 +91520,13 @@ ${list}` : res.error);
   }
   /** A chat whose messages Claude may read; explains how to allow it otherwise. */
   async readable(ref) {
-    const chat = await this.resolveAny(ref);
-    if (contentBlocked(chat)) {
-      const link = chatLink(chat);
-      throw new UserFacingError(`"${chat.title}" is a ${chat.kind === "bot" ? "bot chat" : "channel"}. ${BLOCKED_REASON}${link ? ` The user can open it in Telegram: ${link}` : ""}`);
+    const listed = await this.resolveAny(ref);
+    if (contentBlocked(listed)) {
+      const link = chatLink(listed);
+      throw new UserFacingError(`"${listed.title}" is a ${listed.kind === "bot" ? "bot chat" : "channel"}. ${BLOCKED_REASON}${link ? ` The user can open it in Telegram: ${link}` : ""}`);
     }
+    const chat = (await this.currentStates([listed])).get(listed.id);
+    if (!chat) throw new UserFacingError(`"${listed.title}" is no longer in the user's chat list.`);
     const decision = await this.access(chat);
     if (!decision.allowed) {
       const cfg = this.config();
@@ -91520,6 +91539,41 @@ ${list}` : res.error);
   }
   inputOf(chat) {
     return this.refs.get(chat.id)?.input ?? chat.id;
+  }
+  /**
+   * The chats' own state (muted, archived, unread, contact) as Telegram has it right now. Folders can leave out
+   * muted or archived chats, and the user may have changed that in the app since the chat list was loaded, so every
+   * decision to read a chat's messages uses this. One small request per 50 chats. A chat missing from the result is
+   * no longer in the user's chat list.
+   */
+  async currentStates(chats) {
+    const out = /* @__PURE__ */ new Map();
+    for (let i = 0; i < chats.length; i += 50) {
+      const batch = chats.slice(i, i + 50);
+      const res = await this.call((c) => c.invoke(new import_teleproto.Api.messages.GetPeerDialogs({ peers: batch.map((chat) => this.inputOf(chat)) })));
+      const now = Math.floor(Date.now() / 1e3);
+      const byId = /* @__PURE__ */ new Map();
+      for (const d of Array.isArray(res?.dialogs) ? res.dialogs : []) {
+        if (d?.peer) byId.set(String(import_teleproto.utils.getPeerId(d.peer)), d);
+      }
+      const contacts = /* @__PURE__ */ new Map();
+      for (const u of Array.isArray(res?.users) ? res.users : []) if (u?.id !== void 0) contacts.set(String(u.id), Boolean(u.contact));
+      for (const chat of batch) {
+        const d = byId.get(chat.id);
+        if (!d) continue;
+        out.set(chat.id, {
+          ...chat,
+          archived: Number(d.folderId ?? 0) === 1,
+          muted: Number(d.notifySettings?.muteUntil ?? 0) > now,
+          unreadCount: Number(d.unreadCount ?? 0),
+          unreadMentions: Number(d.unreadMentionsCount ?? 0),
+          unreadMark: Boolean(d.unreadMark),
+          readInboxMaxId: Number(d.readInboxMaxId ?? chat.readInboxMaxId),
+          isContact: chat.kind === "user" ? contacts.get(chat.id) ?? chat.isContact : chat.isContact
+        });
+      }
+    }
+    return out;
   }
   async history(chat, opts) {
     if (contentBlocked(chat)) throw new UserFacingError(BLOCKED_REASON);
@@ -91574,14 +91628,17 @@ ${list}` : res.error);
       allowedChats = 1;
     } else {
       const policy = this.config();
-      const folders = await this.folders();
-      const allowed = (await this.chats()).filter((c) => checkAccess(c, policy, folders).allowed).sort((a, b) => (b.lastMessageDate ?? 0) - (a.lastMessageDate ?? 0));
-      allowedChats = allowed.length;
-      targets = allowed.slice(0, opts.maxChats ?? SEARCH_MAX_CHATS);
+      const folders = await this.folders(true);
+      const allowed = (await this.chats(false, FRESH_MS)).filter((c) => checkAccess(c, policy, folders).allowed).sort((a, b) => (b.lastMessageDate ?? 0) - (a.lastMessageDate ?? 0));
+      const picked = allowed.slice(0, opts.maxChats ?? SEARCH_MAX_CHATS);
+      const now = await this.currentStates(picked);
+      targets = picked.map((c) => now.get(c.id)).filter((c) => Boolean(c) && checkAccess(c, policy, folders).allowed);
+      allowedChats = allowed.length - (picked.length - targets.length);
     }
     for (const chat of targets) if (contentBlocked(chat)) throw new UserFacingError(BLOCKED_REASON);
     const found = [];
     const done = /* @__PURE__ */ new Set();
+    const failed = [];
     let stopped;
     let next = 0;
     const worker = async () => {
@@ -91613,7 +91670,7 @@ ${list}` : res.error);
           } else if (opts.chat) {
             throw err;
           } else {
-            done.add(i);
+            failed.push({ chat, error: (err instanceof Error ? err.message : String(err)).split("\n")[0], index: i });
           }
         }
       }
@@ -91633,8 +91690,9 @@ ${list}` : res.error);
       entry.msgs.sort((a, b) => a.date - b.date);
       if (entry.chat.forum) entry.topicTitles = await this.topicTitles(entry.chat, entry.msgs);
     }
-    const notSearched = stopped ? targets.filter((_, i) => !done.has(i)) : [];
-    return { results, more, searched: done.size, allowedChats, notSearched, stopped };
+    const failedAt = new Set(failed.map((f) => f.index));
+    const notSearched = stopped ? targets.filter((_, i) => !done.has(i) && !failedAt.has(i)) : [];
+    return { results, more, searched: done.size, allowedChats, notSearched, failed: failed.map(({ chat, error: error62 }) => ({ chat, error: error62 })), stopped };
   }
   // ---- Reviewing chats for a cleanup ----
   /** Description and member count (cached), the user's own activity, and optionally recent messages. */
@@ -91723,6 +91781,14 @@ ${list}` : res.error);
     }
     let sent = 0;
     for (const message of htmlParts) {
+      if (sent > 0) {
+        if (!this.config().delivery.enabled) return { title, sent, stopped: "sending was turned off" };
+        try {
+          this.assertReady();
+        } catch (err) {
+          return { title, sent, stopped: err instanceof Error ? err.message : String(err) };
+        }
+      }
       await this.call((c) => c.sendMessage(peer, { message, parseMode: "html", linkPreview: false }));
       sent++;
     }
@@ -91751,12 +91817,12 @@ ${list}` : res.error);
   /** Adds chats to a folder (creating it if needed) or removes them. Returns the folder's title. */
   async editFolder(title, chats, mode, create = true) {
     const raw = await this.rawFilters();
-    const wanted = title.trim().toLowerCase();
+    const wanted = nameKey(title);
     const existing = raw.find((f) => {
       const t2 = typeof f?.title === "string" ? f.title : f?.title?.text;
-      return f?.className === "DialogFilter" && String(t2 ?? "").trim().toLowerCase() === wanted;
+      return f?.className === "DialogFilter" && nameKey(String(t2 ?? "")) === wanted;
     });
-    if (raw.some((f) => f?.className === "DialogFilterChatlist" && String(f?.title?.text ?? "").trim().toLowerCase() === wanted)) {
+    if (raw.some((f) => f?.className === "DialogFilterChatlist" && nameKey(String(f?.title?.text ?? "")) === wanted)) {
       throw new UserFacingError(`"${title}" is a shared folder (joined via an invite link). Shared folders can't be edited here.`);
     }
     const inputs = chats.map((c) => this.refs.get(c.id).input);
@@ -91826,9 +91892,11 @@ var DEFAULT_MAX_REQUEST_BODY_SIZE = 4 * 1024 * 1024;
 // src/tools.ts
 var ok = (text) => ({ content: [{ type: "text", text }] });
 var fail = (text) => ({ content: [{ type: "text", text }], isError: true });
-async function run(fn) {
+async function runTool(fn, svc) {
   try {
-    return ok(await fn());
+    const text = await fn();
+    svc?.assertReady();
+    return ok(text);
   } catch (err) {
     if (err instanceof UserFacingError) return fail(err.message);
     return fail(`Error: ${friendlyError(err)}`);
@@ -91895,6 +91963,7 @@ function chatLine(c, folders, access) {
 var REVIEW_BUDGET_MS = 9e4;
 function createMcpServer(svc, store2, limits = {}) {
   const reviewBudgetMs = limits.reviewBudgetMs ?? REVIEW_BUDGET_MS;
+  const run = (fn) => runTool(fn, svc);
   const cfg = store2.load();
   const server = new McpServer({ name: "tg-digest", version: VERSION2 }, { instructions: INSTRUCTIONS });
   server.registerTool(
@@ -91914,7 +91983,7 @@ function createMcpServer(svc, store2, limits = {}) {
       annotations: { title: "List Telegram chats", readOnlyHint: true, openWorldHint: true }
     },
     async (args) => run(async () => {
-      const all = await svc.chats(true);
+      const all = await svc.chats(false, FRESH_MS);
       const policy = svc.config();
       const folderList = await svc.folders(true);
       const needle = args.query?.trim().toLowerCase().replace(/^@/, "");
@@ -91930,7 +91999,7 @@ function createMcpServer(svc, store2, limits = {}) {
         if (args.type === "bots" && c.kind !== "bot") continue;
         if (needle && !c.title.toLowerCase().includes(needle) && !c.usernames.some((u) => u.includes(needle))) continue;
         const folders = foldersOf(c, folderList);
-        if (args.folder && !folders.some((f) => f.toLowerCase() === args.folder.trim().toLowerCase())) continue;
+        if (args.folder && !folders.some((f) => nameKey(f) === nameKey(args.folder))) continue;
         const access = checkAccess(c, policy, folderList);
         if (args.readable_only && !access.allowed) continue;
         matched++;
@@ -91959,7 +92028,7 @@ function createMcpServer(svc, store2, limits = {}) {
     async () => run(async () => {
       const folders = await svc.folders(true);
       const chats = await svc.chats();
-      const allowed = new Set(svc.config().allow.folders.map((f) => f.trim().toLowerCase()));
+      const allowed = new Set(svc.config().allow.folders.map(nameKey));
       if (!folders.length) return "The user has no chat folders in Telegram.";
       const out = [];
       for (const f of folders) {
@@ -91972,7 +92041,7 @@ function createMcpServer(svc, store2, limits = {}) {
         ].filter(Boolean);
         const members2 = chats.filter((c) => foldersOf(c, [f]).length > 0);
         out.push(
-          `## ${f.title} (id ${f.id})${f.shared ? " \xB7 shared folder" : ""}${allowed.has(f.title.trim().toLowerCase()) ? " \xB7 \u2713 on the allow list" : ""}`,
+          `## ${f.title} (id ${f.id})${f.shared ? " \xB7 shared folder" : ""}${allowed.has(nameKey(f.title)) ? " \xB7 \u2713 on the allow list" : ""}`,
           rules.length ? `Includes all: ${rules.join(", ")}${f.excludeMuted ? " (except muted)" : ""}${f.excludeArchived ? " (except archived)" : ""}` : "",
           `${members2.length} chat${members2.length === 1 ? "" : "s"}: ${members2.slice(0, 40).map((c) => c.title).join(", ")}${members2.length > 40 ? ", \u2026" : ""}`
         );
@@ -92045,18 +92114,25 @@ ${body.text}`;
       annotations: { title: "Collect unread messages", readOnlyHint: true, openWorldHint: true }
     },
     async (args) => run(async () => {
-      const chats = await svc.chats(true);
-      const unread = chats.filter(
-        (c) => (c.unreadCount > 0 || c.unreadMark) && (args.include_archived || !c.archived) && (args.include_muted || !c.muted) && c.kind !== "self"
-      );
+      const chats = await svc.chats(false, FRESH_MS);
+      const wanted = (c) => (c.unreadCount > 0 || c.unreadMark) && (args.include_archived || !c.archived) && (args.include_muted || !c.muted) && c.kind !== "self";
+      const unread = chats.filter(wanted);
       const policy = svc.config();
       const folderList = await svc.folders(true);
-      const readable = [];
+      const candidates = [];
       const notRead = [];
       let hidden = 0;
       for (const c of unread) {
-        if (checkAccess(c, policy, folderList).allowed) readable.push(c);
+        if (checkAccess(c, policy, folderList).allowed) candidates.push(c);
         else if (contentBlocked(c) && policyAllows(c, policy, folderList).allowed) notRead.push(c);
+        else hidden++;
+      }
+      const current = await svc.currentStates(candidates);
+      const readable = [];
+      for (const listed of candidates) {
+        const c = current.get(listed.id);
+        if (!c || !wanted(c)) continue;
+        if (checkAccess(c, policy, folderList).allowed) readable.push(c);
         else hidden++;
       }
       readable.sort(
@@ -92162,8 +92238,18 @@ ${blocks.join("\n\n")}`.trimEnd();
       const until = args.until ? parseTime(args.until) : void 0;
       const chat = args.chat ? (await svc.readable(args.chat)).chat : void 0;
       const res = await svc.search(args.query, { chat, since, until, limit: args.limit });
-      const scope = chat ? `in ${chat.title}` : `in ${res.searched} of the ${res.allowedChats} chat${res.allowedChats === 1 ? "" : "s"} you may read${res.allowedChats > res.searched && !res.stopped ? " (the most recently active ones; name a chat to search another)" : ""}`;
+      if (!chat && res.failed.length && res.searched === 0 && !res.stopped) {
+        const tried = res.failed.length;
+        const what = tried < res.allowedChats ? `any of the ${tried} most recently active chats you may read` : tried === 1 ? "the one chat you may read" : `any of the ${tried} chats you may read`;
+        throw new UserFacingError(`Couldn't search ${what}: ${res.failed[0].error}`);
+      }
+      const scope = chat ? `in ${chat.title}` : `in ${res.searched} of the ${res.allowedChats} chat${res.allowedChats === 1 ? "" : "s"} you may read${res.allowedChats > res.searched + res.failed.length && !res.stopped ? " (the most recently active ones; name a chat to search another)" : ""}`;
       const tail = [];
+      if (res.failed.length) {
+        const shown = res.failed.slice(0, 10).map((f) => `${f.chat.title} (${f.error.replace(/\.$/, "")})`);
+        if (res.failed.length > shown.length) shown.push(`and ${res.failed.length - shown.length} more`);
+        tail.push(`Couldn't search ${res.failed.length} chat${res.failed.length === 1 ? "" : "s"}: ${shown.join("; ")}.`);
+      }
       if (res.more) tail.push("More matches exist; narrow the search or raise limit (max 200).");
       if (res.stopped) {
         tail.push(`${res.stopped} Not searched yet: ${res.notSearched.map((c) => `${c.title} (id ${c.id})`).join("; ")}. Search them later, one chat at a time.`);
@@ -92197,7 +92283,7 @@ ${blocks.join("\n\n")}`.trimEnd();
     },
     async (args) => run(async () => {
       const policy = svc.config();
-      const folderList = await svc.folders();
+      const folderList = await svc.folders(true);
       let list;
       let total;
       let header;
@@ -92207,7 +92293,7 @@ ${blocks.join("\n\n")}`.trimEnd();
         total = list.length;
         header = `Reviewing ${list.length} chosen chat${list.length === 1 ? "" : "s"}.`;
       } else {
-        const all = await svc.chats(args.offset === 0);
+        const all = await svc.chats(false, args.offset === 0 ? FRESH_MS : void 0);
         const wanted = all.filter(
           (c) => (args.types === "groups" ? c.kind === "group" || c.kind === "supergroup" : args.types === "channels" ? c.kind === "channel" : ["group", "supergroup", "channel"].includes(c.kind)) && (args.include_archived || !c.archived)
         );
@@ -92227,6 +92313,11 @@ ${blocks.join("\n\n")}`.trimEnd();
         const groups = wanted.filter((c) => c.kind !== "channel").length;
         header = `${total} groups and channels to review (${groups} groups, ${total - groups} channels${args.include_archived ? ", archived included" : ""}), sorted by ${args.sort === "backlog" ? "unread backlog" : args.sort === "inactive" ? "longest silence" : "Telegram's order"}. This page: ${list.length ? `${args.offset + 1}\u2013${args.offset + list.length}` : "empty"}.`;
       }
+      const current = args.samples > 0 ? await svc.currentStates(list.filter((c) => !contentBlocked(c))) : void 0;
+      const mayRead = (chat) => {
+        const c = current ? current.get(chat.id) : chat;
+        return Boolean(c) && checkAccess(c, policy, folderList).allowed;
+      };
       const deadline = Date.now() + reviewBudgetMs;
       const infos = new Array(list.length);
       let next = 0;
@@ -92241,7 +92332,7 @@ ${blocks.join("\n\n")}`.trimEnd();
               svc.reviewInfo(chat, {
                 samples: args.samples,
                 myActivity: args.my_activity,
-                readable: checkAccess(chat, policy, folderList).allowed
+                readable: mayRead(chat)
               }),
               Math.max(0, deadline - Date.now()),
               "review time budget"
@@ -92345,8 +92436,8 @@ ${blocks.join("\n\n")}`.trimEnd();
         if (!resolved.length && !args.folders.length) return `Nothing to allow. ${BLOCKED_REASON} Skipped: ${skipped.join("; ")}.`;
         const folderNames = args.folders.map((f) => f.trim());
         if (folderNames.length) {
-          const existing = new Set((await svc.folders(true)).map((f) => f.title.trim().toLowerCase()));
-          const missing = folderNames.filter((f) => !existing.has(f.toLowerCase()));
+          const existing = new Set((await svc.folders(true)).map((f) => nameKey(f.title)));
+          const missing = folderNames.filter((f) => !existing.has(nameKey(f)));
           if (missing.length) throw new UserFacingError(`No Telegram folder named ${missing.map((m) => `"${m}"`).join(", ")}. list_folders shows the names.`);
         }
         const what = [...resolved.map((c) => `"${c.title}"`), ...folderNames.map((f) => `every chat in the folder "${f}"`)].join(", ");
@@ -92371,7 +92462,7 @@ ${blocks.join("\n\n")}`.trimEnd();
             added.push(`chat ${describeChat(chat)}`);
           }
           for (const f of folderNames) {
-            if (!c.allow.folders.some((x) => x.toLowerCase() === f.toLowerCase())) c.allow.folders.push(f);
+            if (!c.allow.folders.some((x) => nameKey(x) === nameKey(f))) c.allow.folders.push(f);
             added.push(`folder "${f}"`);
           }
         });
@@ -92399,13 +92490,13 @@ ${blocks.join("\n\n")}`.trimEnd();
           const target = chats.find((ch) => ch.id === ref.trim()) ?? chats.find((ch) => chatMatchesRef(ch, ref));
           const before = c.allow.chats.length;
           c.allow.chats = c.allow.chats.filter(
-            (entry) => entry.trim().toLowerCase() !== ref.trim().toLowerCase() && !(target && allowEntryMatches(target, entry))
+            (entry) => nameKey(entry) !== nameKey(ref) && !(target && allowEntryMatches(target, entry))
           );
           removed.push(before !== c.allow.chats.length ? `chat "${ref}"` : `chat "${ref}" (was not on the list)`);
         }
         for (const f of args.folders) {
           const before = c.allow.folders.length;
-          c.allow.folders = c.allow.folders.filter((x) => x.trim().toLowerCase() !== f.trim().toLowerCase());
+          c.allow.folders = c.allow.folders.filter((x) => nameKey(x) !== nameKey(f));
           removed.push(before !== c.allow.folders.length ? `folder "${f}"` : `folder "${f}" (was not on the list)`);
         }
       });
@@ -92417,6 +92508,7 @@ ${blocks.join("\n\n")}`.trimEnd();
   return server;
 }
 function registerDeliveryTool(server, svc) {
+  const run = (fn) => runTool(fn, svc);
   server.registerTool(
     "send_digest",
     {
@@ -92435,6 +92527,7 @@ function registerDeliveryTool(server, svc) {
       const { parts, dropped } = splitDigest(args.text);
       if (!parts.length) throw new UserFacingError("The digest is empty.");
       const res = await svc.deliver(delivery2.chat, parts.map(toTelegramHtml));
+      if (res.stopped) return `Sent ${res.sent} of ${parts.length} messages to ${res.title}, then stopped: ${res.stopped}.`;
       const more = dropped ? ` ${dropped} more part${dropped === 1 ? " was" : "s were"} not sent because the digest is too long; send a shorter one.` : "";
       return `Sent the digest to ${res.title} as ${res.sent} message${res.sent === 1 ? "" : "s"}.${more}`;
     })
@@ -92464,11 +92557,30 @@ function reportEach(verb, r) {
   return out.join("\n");
 }
 function registerWriteTools(server, svc) {
+  const run = (fn) => runTool(fn, svc);
   const chatsParam = external_exports.array(external_exports.string().min(1)).min(1).max(100).describe("Chats: id, @username, t.me link or name.");
   const writeAllowed = () => {
     if (!svc.config().write_tools) {
       throw new UserFacingError(`Tools that change Telegram are turned off. The user can turn them on in a terminal: ${cliCommand("write-tools on")}`);
     }
+  };
+  const confirmWidening = async (ctx, chats, change, doing) => {
+    const cfg = svc.config();
+    if (cfg.allow_all) return void 0;
+    const folderList = await svc.folders(true);
+    const current = await svc.currentStates(chats.filter((c) => !contentBlocked(c)));
+    const opened = [...current.values()].filter((c) => !checkAccess(c, cfg, folderList).allowed && checkAccess(change(c), cfg, folderList).allowed);
+    if (!opened.length) return void 0;
+    const names = opened.map((c) => `"${c.title}"`).join(", ");
+    const them = opened.length === 1 ? "it" : "them";
+    const answer = await askUser(server, ctx, "widen", `${doing(names)} would let Claude read ${them}: a folder Claude may read would then include ${them}. Go ahead?`, {
+      direct: true
+    });
+    if ("pending" in answer) return { pending: answer.pending };
+    if (answer.ok) return void 0;
+    return {
+      refused: answer.noPrompt ? `Nothing was changed: ${doing(names).charAt(0).toLowerCase()}${doing(names).slice(1)} would let Claude read ${them}, because a folder Claude may read would then include ${them}, and ${answer.reason}. The user can do it in Telegram.` : `Nothing was changed: ${answer.reason}.`
+    };
   };
   server.registerTool(
     "mark_read",
@@ -92493,13 +92605,25 @@ function registerWriteTools(server, svc) {
       inputSchema: external_exports.object({ chats: chatsParam, archived: external_exports.boolean().default(true) }),
       annotations: { title: "Archive or unarchive chats", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     },
-    async (args) => run(async () => {
-      writeAllowed();
-      const chats = [];
-      for (const ref of args.chats) chats.push(await svc.resolveAny(ref));
-      await svc.setArchived(chats, args.archived);
-      return `${args.archived ? "Archived" : "Unarchived"}: ${chats.map((c) => c.title).join(", ")}.`;
-    })
+    async (args, ctx) => {
+      let pending;
+      const result = await run(async () => {
+        writeAllowed();
+        const chats = [];
+        for (const ref of args.chats) chats.push(await svc.resolveAny(ref));
+        if (!args.archived) {
+          const check2 = await confirmWidening(ctx, chats, (c) => ({ ...c, archived: false }), (names) => `Unarchiving ${names}`);
+          if (check2 && "pending" in check2) {
+            pending = check2.pending;
+            return "";
+          }
+          if (check2) return check2.refused;
+        }
+        await svc.setArchived(chats, args.archived);
+        return `${args.archived ? "Archived" : "Unarchived"}: ${chats.map((c) => c.title).join(", ")}.`;
+      });
+      return pending ?? result;
+    }
   );
   server.registerTool(
     "mute_chats",
@@ -92509,14 +92633,26 @@ function registerWriteTools(server, svc) {
       inputSchema: external_exports.object({ chats: chatsParam, duration: external_exports.string().default("forever") }),
       annotations: { title: "Mute or unmute chats", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     },
-    async (args) => run(async () => {
-      writeAllowed();
-      const seconds = parseDuration(args.duration);
-      const chats = [];
-      for (const ref of args.chats) chats.push(await svc.resolveAny(ref));
-      const what = seconds === 0 ? "Unmuted" : seconds === Number.POSITIVE_INFINITY ? "Muted forever" : `Muted for ${args.duration}`;
-      return reportEach(what, await eachChat(chats, (chat) => svc.setMuted(chat, seconds)));
-    })
+    async (args, ctx) => {
+      let pending;
+      const result = await run(async () => {
+        writeAllowed();
+        const seconds = parseDuration(args.duration);
+        const chats = [];
+        for (const ref of args.chats) chats.push(await svc.resolveAny(ref));
+        if (seconds !== Number.POSITIVE_INFINITY) {
+          const check2 = await confirmWidening(ctx, chats, (c) => ({ ...c, muted: false }), (names) => `Unmuting ${names}, now or when the mute ends,`);
+          if (check2 && "pending" in check2) {
+            pending = check2.pending;
+            return "";
+          }
+          if (check2) return check2.refused;
+        }
+        const what = seconds === 0 ? "Unmuted" : seconds === Number.POSITIVE_INFINITY ? "Muted forever" : `Muted for ${args.duration}`;
+        return reportEach(what, await eachChat(chats, (chat) => svc.setMuted(chat, seconds)));
+      });
+      return pending ?? result;
+    }
   );
   server.registerTool(
     "add_to_folder",
@@ -92533,10 +92669,10 @@ function registerWriteTools(server, svc) {
         const chats = [];
         for (const ref of args.chats) chats.push(await svc.resolveAny(ref));
         const cfg = svc.config();
-        const wanted = args.folder.trim().toLowerCase();
-        if (!cfg.allow_all && cfg.allow.folders.some((f) => f.trim().toLowerCase() === wanted)) {
-          const folderList = await svc.folders();
-          const opened = chats.filter((c) => !contentBlocked(c) && !checkAccess(c, cfg, folderList).allowed);
+        if (!cfg.allow_all && cfg.allow.folders.some((f) => nameKey(f) === nameKey(args.folder))) {
+          const folderList = await svc.folders(true);
+          const current = await svc.currentStates(chats.filter((c) => !contentBlocked(c)));
+          const opened = [...current.values()].filter((c) => !checkAccess(c, cfg, folderList).allowed);
           if (opened.length) {
             const names = opened.map((c) => `"${c.title}"`).join(", ");
             const answer = await askUser(server, ctx, "folder", `Add ${names} to "${args.folder.trim()}"? Claude may read every chat in that folder.`, { direct: true });
@@ -92831,9 +92967,13 @@ async function status(svc) {
   const readable = chats.filter((c) => checkAccess(c, cfg, folders).allowed);
   console.log(`Chats:    ${chats.length} total, ${readable.length} readable by Claude`);
   console.log(`Allowed:  ${cfg.allow_all ? "ALL chats (allow_all is on)" : describeAllowList(cfg.allow)}`);
-  const missing = cfg.allow.folders.filter((f) => !folders.some((x) => x.title.trim().toLowerCase() === f.trim().toLowerCase()));
+  const missing = cfg.allow.folders.filter((f) => !folders.some((x) => nameKey(x.title) === nameKey(f)));
   if (missing.length) {
     console.log(`          Folder${missing.length > 1 ? "s" : ""} not found in Telegram: ${missing.map((m) => `"${m}"`).join(", ")}`);
+  }
+  const doubled = cfg.allow.folders.filter((f) => folders.filter((x) => nameKey(x.title) === nameKey(f)).length > 1);
+  if (doubled.length) {
+    console.log(`          More than one Telegram folder matches ${doubled.map((m) => `"${m}"`).join(", ")}; Claude may read the chats in each of them.`);
   }
   console.log(`Writes:   ${cfg.write_tools ? "on (mark read, archive, mute, folders, leave chats)" : "off"}`);
   console.log(`Delivery: ${cfg.delivery.enabled ? `on, digests go to ${deliveryTarget(cfg)}` : "off"}`);
@@ -92875,7 +93015,7 @@ async function listFolders(svc) {
   if (!folders.length) console.log("You have no chat folders in Telegram.");
   for (const f of folders) {
     const n = chats.filter((c) => foldersOf(c, [f]).length).length;
-    const allowed = cfg.allow.folders.some((x) => x.trim().toLowerCase() === f.title.trim().toLowerCase());
+    const allowed = cfg.allow.folders.some((x) => nameKey(x) === nameKey(f.title));
     console.log(`${allowed ? "\u2713" : " "} ${f.title}  (${n} chat${n === 1 ? "" : "s"}${f.shared ? ", shared" : ""})`);
   }
   console.log(`
@@ -92888,9 +93028,9 @@ async function allow(svc, args, add) {
   if (folderMode) {
     store.update((c) => {
       for (const name of refs) {
-        const has = c.allow.folders.some((x) => x.toLowerCase() === name.toLowerCase());
+        const has = c.allow.folders.some((x) => nameKey(x) === nameKey(name));
         if (add && !has) c.allow.folders.push(name);
-        if (!add) c.allow.folders = c.allow.folders.filter((x) => x.toLowerCase() !== name.toLowerCase());
+        if (!add) c.allow.folders = c.allow.folders.filter((x) => nameKey(x) !== nameKey(name));
       }
     });
     console.log(`${add ? "Allowed" : "Removed"} folder${refs.length > 1 ? "s" : ""}: ${refs.map((r) => `"${r}"`).join(", ")}`);
@@ -92933,7 +93073,7 @@ ${list}` : res.error);
       const target = chats.find((ch) => ch.id === ref) ?? chats.find((ch) => chatMatchesRef(ch, ref));
       const before = c.allow.chats.length;
       c.allow.chats = c.allow.chats.filter(
-        (entry) => entry.toLowerCase() !== ref.toLowerCase() && !(target && allowEntryMatches(target, entry))
+        (entry) => nameKey(entry) !== nameKey(ref) && !(target && allowEntryMatches(target, entry))
       );
       console.log(before === c.allow.chats.length ? `Not on the list: ${ref}` : `Removed: ${target ? describeChat(target) : ref}`);
     }

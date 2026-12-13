@@ -53,6 +53,9 @@ export interface AllowPolicy {
 
 const norm = (s: string) => s.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 
+/** How chat and folder names are compared everywhere: Unicode-normalized, spaces collapsed, case ignored. */
+export const nameKey = norm;
+
 /**
  * Whether a chat belongs to a folder. Follows Telegram's rules, except that the
  * "exclude read chats" option is ignored: access should not flip every time you read a chat.
@@ -70,6 +73,8 @@ export function folderContains(folder: FolderInfo, chat: ChatInfo): boolean {
   if (!byType) return false;
   if (folder.excludeArchived && chat.archived) return false;
   if (folder.excludeMuted && chat.muted) return false;
+  // Telegram's "exclude read chats" option is ignored on purpose: access shouldn't change every time the user reads
+  // a chat (or asks mark_read to). Muting and archiving are deliberate choices about a chat, so they count.
   return true;
 }
 
