@@ -90574,6 +90574,12 @@ function policyAllows(chat, policy, folders) {
   }
   return { allowed: false };
 }
+function accessDependsOnState(chat, policy, folders) {
+  if (policy.allow_all) return false;
+  if (policy.allow.chats.some((ref) => allowEntryMatches(chat, ref))) return false;
+  const allowed = new Set(policy.allow.folders.map(norm));
+  return !folders.some((f) => allowed.has(norm(f.title)) && !f.excludeIds.has(chat.id) && f.includeIds.has(chat.id));
+}
 function resolveChat(chats, ref, opts = {}) {
   const r = ref.trim();
   if (!r) return { error: "No chat given.", candidates: [] };
@@ -91579,34 +91585,32 @@ ${list}` : res.error);
     return out;
   }
   /**
-   * The chats that may still be read right now, each with its freshest known state. Called after messages were
-   * fetched and right before they are returned, so a chat that stopped being readable isn't shared: the user stopped
-   * allowing it, took it out of a folder, or muted or archived it while the folder leaves those out.
+   * The chats that may still be read right now, each with its freshest known state. Called after everything for the
+   * answer was fetched, with no request after it, so a chat that stopped being readable isn't shared: the user
+   * stopped allowing it, took it out of a folder, or, where a folder picks it by type, left it, removed the contact,
+   * or muted or archived it while the folder leaves those out.
    *
-   * The allow list and the folders are always checked as they are now (one request). The chats' own state is asked
-   * for only where access depends on it: chats that a folder picks by type and that it would drop when muted or
-   * archived. Telegram answers only a few messages.getPeerDialogs requests in a short time, so this keeps them rare;
-   * one short wait for them is waited out.
+   * Requests come first: the folders as they are now, and the current state of the chats a folder picks by type, 50
+   * per request (Telegram answers only a few of these in a short time; one short wait is waited out). The local allow
+   * list is read after them, so a disallow made during the requests counts.
    */
   async stillAllowed(chats) {
     const out = /* @__PURE__ */ new Map();
-    const policy = this.config();
     const candidates = chats.filter((c) => !contentBlocked(c));
     if (!candidates.length) return out;
-    if (policy.allow_all) {
+    if (this.config().allow_all) {
       for (const c of candidates) out.set(c.id, c);
       return out;
     }
     const folders = await this.folders(true);
-    const dependsOnState = [];
+    const byType = candidates.filter((c) => accessDependsOnState(c, this.config(), folders));
+    const current = byType.length ? await this.waitOutOnce(() => this.currentStates(byType)) : /* @__PURE__ */ new Map();
+    const policy = this.config();
     for (const c of candidates) {
-      if (!checkAccess(c, policy, folders).allowed) continue;
-      if (checkAccess({ ...c, muted: true, archived: true }, policy, folders).allowed) out.set(c.id, c);
-      else dependsOnState.push(c);
-    }
-    if (dependsOnState.length) {
-      const current = await this.waitOutOnce(() => this.currentStates(dependsOnState));
-      for (const c of current.values()) if (checkAccess(c, policy, folders).allowed) out.set(c.id, c);
+      const fresh = current.get(c.id);
+      if (!fresh && accessDependsOnState(c, policy, folders)) continue;
+      const state = fresh ?? c;
+      if (checkAccess(state, policy, folders).allowed) out.set(c.id, state);
     }
     return out;
   }
@@ -91719,6 +91723,10 @@ ${list}` : res.error);
       entry.msgs.push(normalizeMessage(m, { chat, nameOf: this.nameOf }));
       results.set(chat.id, entry);
     }
+    for (const entry of results.values()) {
+      entry.msgs.sort((a, b) => a.date - b.date);
+      if (entry.chat.forum) entry.topicTitles = await this.topicTitles(entry.chat, entry.msgs);
+    }
     const still = await this.stillAllowed([...results.values()].map((e) => e.chat));
     let withdrawn = 0;
     for (const id of [...results.keys()]) {
@@ -91728,10 +91736,6 @@ ${list}` : res.error);
       }
     }
     if (opts.chat && withdrawn) throw new UserFacingError(withdrawnMessage(opts.chat));
-    for (const entry of results.values()) {
-      entry.msgs.sort((a, b) => a.date - b.date);
-      if (entry.chat.forum) entry.topicTitles = await this.topicTitles(entry.chat, entry.msgs);
-    }
     const failedAt = new Set(failed.map((f) => f.index));
     const notSearched = stopped ? targets.filter((_, i) => !done.has(i) && !failedAt.has(i)) : [];
     return {

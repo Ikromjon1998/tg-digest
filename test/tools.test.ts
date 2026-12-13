@@ -1112,6 +1112,120 @@ describe("second review (Codex): checks right before anything goes out", () => {
     expect(asked).toBe(2);
   }, 15_000);
 
+  // Codex on c595fe9: the local allow list is read after the final requests, on every reading tool.
+  const disallowOnNextFolderLoad = (fake: FakeClient, store: ConfigStore) => {
+    const original = fake.getDialogFilters.bind(fake);
+    fake.getDialogFilters = async () => {
+      store.update((c) => {
+        c.allow.folders = [];
+      });
+      return original();
+    };
+  };
+
+  it("get_messages: a disallow during the final folder check counts", async () => {
+    const { call, fake, store } = await setup();
+    await call("list_folders"); // the decision uses these; the final check loads the folders again
+    disallowOnNextFolderLoad(fake, store);
+    const r = await call("get_messages", { chat: "Indie Devs Hub", since: "1d" });
+    expect(r.isError).toBe(true);
+    expect(r.text).not.toContain("Kotlin PR");
+  });
+
+  it("get_unread: a disallow during the final folder check counts", async () => {
+    const { call, fake, store } = await setup();
+    await call("list_folders");
+    disallowOnNextFolderLoad(fake, store);
+    const r = await call("get_unread");
+    expect(r.text).not.toMatch(/^## /m);
+    expect(r.text).not.toContain("call me when you can");
+    expect(r.text).toMatch(/Also unread: \d+ chats? you may not read/);
+  });
+
+  it("search_messages: a disallow during the final folder check counts", async () => {
+    const { call, fake, store } = await setup();
+    await call("list_folders");
+    disallowOnNextFolderLoad(fake, store);
+    const r = await call("search_messages", { query: "kotlin" });
+    expect(r.text).not.toContain("Kotlin PR");
+    expect(r.text).toMatch(/Left out matches from \d+ chats? that Claude may no longer read/);
+  });
+
+  it("review_chats: a disallow during the final folder check counts", async () => {
+    const { call, fake, store } = await setup();
+    await call("list_folders");
+    disallowOnNextFolderLoad(fake, store);
+    const r = await call("review_chats", { chats: ["Indie Devs Hub"], samples: 2, my_activity: false });
+    expect(r.text).not.toContain("Kotlin PR");
+    expect(r.text).toMatch(/Recent messages: not shown/);
+  });
+
+  it("search_messages: nothing is fetched after the final check, so a disallow while topic names load counts", async () => {
+    const { call, fake, store } = await setup();
+    const original = fake.getForumTopicsByID.bind(fake);
+    fake.getForumTopicsByID = async (entity: any, ids: number[]) => {
+      store.update((c) => {
+        c.allow.folders = [];
+      });
+      return original(entity, ids);
+    };
+    const r = await call("search_messages", { query: "kotlin" });
+    expect(r.text).not.toContain("Senior Kotlin dev wanted");
+    expect(r.text).not.toContain("Kotlin PR");
+  });
+
+  // Codex on c595fe9: a folder that picks chats by type depends on their state even without "exclude muted/archived".
+  it("returns nothing from a group the user leaves while it is read, when a folder picks groups without exclusions", async () => {
+    const fake = new FakeClient();
+    ruleDigest(fake, { groups: true });
+    const release = holdReads(fake);
+    const { call } = await setup({ client: () => fake });
+    const running = call("get_messages", { chat: "Family", since: "1d" });
+    await sleep(50);
+    fake.dialogs.splice(fake.dialogs.indexOf(dialogOf(fake, "-222")), 1);
+    release();
+    const r = await running;
+    expect(r.isError).toBe(true);
+    expect(r.text).not.toContain("dinner at 7");
+  });
+
+  it("returns nothing from a person removed from contacts while their chat is read, when a folder picks contacts", async () => {
+    const fake = new FakeClient();
+    ruleDigest(fake, { contacts: true, includePeers: [] }); // Alex is in Digest only as a contact
+    const release = holdReads(fake);
+    const { call } = await setup({ client: () => fake });
+    const running = call("get_messages", { chat: "Alex", since: "7d" });
+    await sleep(50);
+    dialogOf(fake, "111").entity.contact = false;
+    release();
+    const r = await running;
+    expect(r.isError).toBe(true);
+    expect(r.text).not.toContain("call me when you can");
+  });
+
+  it("looks up the state of chats a folder picks by type in batches of 50", async () => {
+    const fake = new FakeClient();
+    ruleDigest(fake, { groups: true });
+    for (let i = 0; i < 60; i++) {
+      fake.dialogs.push({
+        id: String(-(7000 + i)),
+        title: `Class group ${i}`,
+        entity: { className: "Chat", id: bigInt(7000 + i), title: `Class group ${i}` },
+        inputEntity: new Api.InputPeerChat({ chatId: bigInt(7000 + i) }),
+        archived: false,
+        unreadCount: 1,
+        unreadMentionsCount: 0,
+        date: NOW - 600 - i,
+        dialog: { readInboxMaxId: 0, notifySettings: { muteUntil: 0 } },
+      });
+    }
+    const { call } = await setup({ client: () => fake });
+    const r = await call("get_unread", { max_chats: 100 });
+    expect(r.isError).toBe(false);
+    expect(r.text).toContain("Class group 59");
+    expect(fake.calls.filter((c) => c.method === "messages.GetPeerDialogs")).toHaveLength(2);
+  });
+
   it("doesn't name a chat in an error once consent is withdrawn during the call", async () => {
     const fake = new FakeClient();
     const { call, store } = await setup({ client: () => fake });

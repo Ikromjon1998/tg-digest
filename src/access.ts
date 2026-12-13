@@ -161,6 +161,19 @@ export function policyAllows(chat: ChatInfo, policy: AllowPolicy, folders: Folde
   return { allowed: false };
 }
 
+/**
+ * Whether the chat's own state can decide access: no allow-list entry names it and no allowed folder lists it, so it
+ * can be allowed only because an allowed folder picks it by type (groups, contacts, non-contacts). Then leaving it,
+ * removing a contact, muting or archiving can take it out of the folder, and a read needs its state as Telegram has
+ * it now. Chats allowed by name, listed by an allowed folder, or allowed with allow_all don't depend on it.
+ */
+export function accessDependsOnState(chat: ChatInfo, policy: AllowPolicy, folders: FolderInfo[]): boolean {
+  if (policy.allow_all) return false;
+  if (policy.allow.chats.some((ref) => allowEntryMatches(chat, ref))) return false;
+  const allowed = new Set(policy.allow.folders.map(norm));
+  return !folders.some((f) => allowed.has(norm(f.title)) && !f.excludeIds.has(chat.id) && f.includeIds.has(chat.id));
+}
+
 export type Resolution = { chat: ChatInfo } | { error: string; candidates: ChatInfo[] };
 
 /**

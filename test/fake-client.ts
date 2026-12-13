@@ -295,7 +295,12 @@ export class FakeClient {
           },
         ];
       });
-      return { className: "messages.PeerDialogs", dialogs };
+      // Users come along, with their contact flag as it is now.
+      const users = dialogs.flatMap((d: Any) => {
+        const e = this.dialogs.find((x: Any) => String(x.id) === String(utils.getPeerId(d.peer)))?.entity;
+        return e?.className === "User" ? [{ className: "User", id: e.id, contact: Boolean(e.contact) }] : [];
+      });
+      return { className: "messages.PeerDialogs", dialogs, users };
     }
     if (req.className === "messages.GetFullChat") {
       return {
