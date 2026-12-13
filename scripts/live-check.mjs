@@ -4,11 +4,13 @@
 //
 // It starts dist/tg-digest.js with your normal login and settings (~/.config/tg-digest, or TG_DIGEST_HOME),
 // calls the reading tools, and prints only counts and PASS/FAIL: no chat names, ids or message text, so the
-// output is safe to paste into an issue. It changes nothing in Telegram or in your settings. Run
-// `node dist/tg-digest.js consent` first if the notice changed.
+// output is safe to paste into an issue: error lines are passed through redact(), which removes names, links,
+// usernames and ids. It changes nothing in Telegram or in your settings. Run `node dist/tg-digest.js consent`
+// first if the notice changed.
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { redact } from "./redact.mjs";
 
 const query = process.argv[2] || "a";
 // TG_DIGEST_LIVE_CMD (a JSON array) replaces the server command; it exists only to test this script itself.
@@ -86,7 +88,7 @@ try {
   // 1. Chat list: every channel and bot chat is marked "not read", whatever the allow list says.
   const list = await tool("list_chats", { limit: 1000 });
   if (list.isError) {
-    console.log(`STOP  ${list.text.split("\n")[0]}`);
+    console.log(`STOP  ${redact(list.text)}`);
     finish(1);
   }
   const rows = list.text
@@ -110,14 +112,14 @@ try {
       .map((line) => line.match(/^- .* · id (-?\d+) · /)?.[1])
       .filter(Boolean),
   );
-  if (readableList.isError) check(false, "list_chats with readable_only works", readableList.text.split("\n")[0]);
+  if (readableList.isError) check(false, "list_chats with readable_only works", redact(readableList.text));
   else info("second chat list", `${readableList.ms} ms (the first took ${list.ms} ms; a reused list is much faster)`);
 
   // 2a. Reading one readable chat or group works (nothing of it is printed).
   const sample = rows.find((r) => readable.has(r.id) && (r.kind === "group" || r.kind === "person"));
   if (sample) {
     const r = await tool("get_messages", { chat: sample.id, since: "7d", limit: 5 });
-    check(!r.isError, "get_messages reads a readable chat", r.isError ? r.text.split("\n")[0].replace(/"[^"]*"/g, '"…"') : `${r.ms} ms`);
+    check(!r.isError, "get_messages reads a readable chat", r.isError ? redact(r.text) : `${r.ms} ms`);
   } else info("readable chat", "none in the first 1000 rows, skipped");
 
   // 2. Reading a channel or a bot chat directly is refused.
@@ -134,7 +136,7 @@ try {
 
   // 3. Unread digest: only readable chats and groups are read; channels appear by name, count and link.
   const unread = await tool("get_unread", { max_chats: 10, per_chat_limit: 20 });
-  if (unread.isError) check(false, "get_unread works", unread.text.split("\n")[0].replace(/"[^"]*"/g, '"…"'));
+  if (unread.isError) check(false, "get_unread works", redact(unread.text));
   else {
     const read = headerIds(unread.text);
     const section = unread.text.split("Channels and bot chats the user allowed")[1]?.split("\n\n")[0] ?? "";
@@ -150,7 +152,7 @@ try {
 
   // 4. Search: only readable chats, one at a time, and nothing about the others.
   const found = await tool("search_messages", { query, limit: 50 });
-  if (found.isError) check(false, "search works", found.text.split("\n")[0].replace(/"[^"]*"/g, '"…"'));
+  if (found.isError) check(false, "search works", redact(found.text));
   else {
     const scope = found.text.match(/in (\d+) of the (\d+) chats? you may read/);
     const hits = headerIds(found.text);
@@ -165,7 +167,7 @@ try {
   // 5. Cleanup review of groups: recent messages only for readable ones.
   if (of("group").length) {
     const review = await tool("review_chats", { types: "groups", limit: 5, samples: 2, my_activity: false });
-    if (review.isError) check(false, "review_chats works for groups", review.text.split("\n")[0].replace(/"[^"]*"/g, '"…"'));
+    if (review.isError) check(false, "review_chats works for groups", redact(review.text));
     else {
       const blocks = review.text.split(/\n\n(?=## )/).filter((b) => b.startsWith("## "));
       const withSamples = blocks.filter((b) => /^Recent \(\d+\):/m.test(b));
@@ -180,7 +182,7 @@ try {
   // 6. Cleanup review of channels: description and numbers, but no posts and no "you wrote" counts.
   if (of("channel").length) {
     const review = await tool("review_chats", { types: "channels", limit: 5, samples: 3, my_activity: true });
-    if (review.isError) check(false, "review_chats works", review.text.split("\n")[0].replace(/"[^"]*"/g, '"…"'));
+    if (review.isError) check(false, "review_chats works", redact(review.text));
     else {
       const blocks = review.text.split(/\n\n(?=## )/).filter((b) => b.startsWith("## "));
       const clean = blocks.every((b) => /Recent messages: not shown \(tg-digest doesn't read channel posts/.test(b) && !/^You: /m.test(b));
@@ -188,7 +190,7 @@ try {
     }
   }
 } catch (err) {
-  console.log(`STOP  ${err instanceof Error ? err.message : String(err)}`);
+  console.log(`STOP  ${redact(err instanceof Error ? err.message : String(err))}`);
   finish(1);
 }
 

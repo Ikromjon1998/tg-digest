@@ -58,6 +58,10 @@ export function createTelegramClient(session: string, apiId: number, apiHash: st
 
 export type ClientFactory = (session: string, apiId: number, apiHash: string) => TelegramClient;
 
+/** A chat the user stopped allowing while a call was reading it: nothing from it is returned. */
+export const withdrawnMessage = (chat: ChatInfo) =>
+  `Claude may no longer read "${chat.title}": the user stopped allowing it while it was being read, so nothing from it is shown.`;
+
 export function friendlyError(err: unknown): string {
   const e = err as Any;
   const raw = String(e?.errorMessage ?? e?.message ?? err);
@@ -494,6 +498,18 @@ export class TelegramService {
     return out;
   }
 
+  /**
+   * Which of these chats may still be read, by the allow list and the folders as they are now. Called after messages
+   * were fetched and before they are returned, so a chat the user stops allowing while a call runs isn't shared.
+   * One request (the folders); none for an empty list.
+   */
+  async stillAllowed(chats: ChatInfo[]): Promise<Set<string>> {
+    if (!chats.length) return new Set();
+    const policy = this.config();
+    const folders = await this.folders(true);
+    return new Set(chats.filter((c) => !contentBlocked(c) && checkAccess(c, policy, folders).allowed).map((c) => c.id));
+  }
+
   async history(chat: ChatInfo, opts: HistoryOptions): Promise<HistoryResult> {
     if (contentBlocked(chat)) throw new UserFacingError(BLOCKED_REASON);
     if (opts.unreadOnly && chat.unreadCount === 0) return { msgs: [], more: false };
@@ -553,6 +569,8 @@ export class TelegramService {
     allowedChats: number;
     notSearched: ChatInfo[];
     failed: Array<{ chat: ChatInfo; error: string }>;
+    /** Chats with matches that the user stopped allowing while the search ran; their matches are left out. */
+    withdrawn: number;
     stopped?: string;
   }> {
     let targets: ChatInfo[];
@@ -628,13 +646,32 @@ export class TelegramService {
       entry.msgs.push(normalizeMessage(m, { chat, nameOf: this.nameOf }));
       results.set(chat.id, entry);
     }
+    // Before anything is returned: drop matches from chats the user stopped allowing while the search ran.
+    const still = await this.stillAllowed([...results.values()].map((e) => e.chat));
+    let withdrawn = 0;
+    for (const id of [...results.keys()]) {
+      if (!still.has(id)) {
+        results.delete(id);
+        withdrawn++;
+      }
+    }
+    if (opts.chat && withdrawn) throw new UserFacingError(withdrawnMessage(opts.chat));
     for (const entry of results.values()) {
       entry.msgs.sort((a, b) => a.date - b.date);
       if (entry.chat.forum) entry.topicTitles = await this.topicTitles(entry.chat, entry.msgs);
     }
     const failedAt = new Set(failed.map((f) => f.index));
     const notSearched = stopped ? targets.filter((_, i) => !done.has(i) && !failedAt.has(i)) : [];
-    return { results, more, searched: done.size, allowedChats, notSearched, failed: failed.map(({ chat, error }) => ({ chat, error })), stopped };
+    return {
+      results,
+      more,
+      searched: done.size,
+      allowedChats,
+      notSearched,
+      failed: failed.map(({ chat, error }) => ({ chat, error })),
+      withdrawn,
+      stopped,
+    };
   }
 
   // ---- Reviewing chats for a cleanup ----
@@ -740,14 +777,15 @@ export class TelegramService {
     }
     let sent = 0;
     for (const message of htmlParts) {
-      // Before every part: the owner can turn sending off, or withdraw consent, while a long digest goes out.
-      if (sent > 0) {
-        if (!this.config().delivery.enabled) return { title, sent, stopped: "sending was turned off" };
-        try {
-          this.assertReady();
-        } catch (err) {
-          return { title, sent, stopped: err instanceof Error ? err.message : String(err) };
-        }
+      // Right before every part, the first included: the owner can turn sending off, choose another chat or
+      // withdraw consent while the chat is looked up or a long digest goes out.
+      const now = this.config();
+      if (!now.delivery.enabled) return { title, sent, stopped: "sending was turned off" };
+      if ((now.delivery.chat?.id ?? "me") !== (target?.id ?? "me")) return { title, sent, stopped: "the delivery chat was changed" };
+      try {
+        this.assertReady();
+      } catch (err) {
+        return { title, sent, stopped: err instanceof Error ? err.message : String(err) };
       }
       await this.call((c) => c.sendMessage(peer, { message, parseMode: "html", linkPreview: false }));
       sent++;

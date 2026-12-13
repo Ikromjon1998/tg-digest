@@ -18,7 +18,18 @@ import { DEFAULT_FOLDER } from "./config.js";
 import type { ConfigStore } from "./config.js";
 import { MAX_DIGEST_CHARS, splitDigest, toTelegramHtml } from "./deliver.js";
 import { DATA_NOTE, type SimpleMsg, renderChat, timeZoneNote } from "./format.js";
-import { FRESH_MS, type HistoryResult, type TelegramService, TimeoutError, UserFacingError, cliCommand, friendlyError, isFlood, withTimeout } from "./telegram.js";
+import {
+  FRESH_MS,
+  type HistoryResult,
+  type TelegramService,
+  TimeoutError,
+  UserFacingError,
+  cliCommand,
+  friendlyError,
+  isFlood,
+  withTimeout,
+  withdrawnMessage,
+} from "./telegram.js";
 import { fmtClock, fmtDate, fmtDateTime, parseDuration, parseTime } from "./time.js";
 import { VERSION } from "./version.js";
 
@@ -27,16 +38,32 @@ type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: bo
 const ok = (text: string): ToolResult => ({ content: [{ type: "text", text }] });
 const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
 
+/** Every answer stays within max_output_chars, the user's setting for small models. A cut answer says so. */
+export function capOutput(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const note = `\n\n[Cut at ${max} characters (max_output_chars). Ask for less: a filter, a smaller limit or a shorter time range.]`;
+  const room = Math.max(0, max - note.length);
+  const lineEnd = text.lastIndexOf("\n", room);
+  return text.slice(0, lineEnd > room / 2 ? lineEnd : room) + note;
+}
+
 /**
  * Runs a tool. Right before the answer goes out, the owner's consent (and login) is checked again: if they withdrew
- * it while the tool was running, nothing the tool collected is shared.
+ * it while the tool was running, nothing the tool collected is shared, not even an error that names a chat.
  */
 async function runTool(fn: () => Promise<string>, svc?: TelegramService): Promise<ToolResult> {
   try {
     const text = await fn();
     svc?.assertReady();
-    return ok(text);
+    return ok(svc ? capOutput(text, svc.config().max_output_chars) : text);
   } catch (err) {
+    if (svc) {
+      try {
+        svc.assertReady();
+      } catch (gate) {
+        return fail(gate instanceof Error ? gate.message : String(gate));
+      }
+    }
     if (err instanceof UserFacingError) return fail(err.message);
     return fail(`Error: ${friendlyError(err)}`);
   }
@@ -259,6 +286,8 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           limit: args.limit,
           includeService: args.include_service,
         });
+        // The user may have stopped allowing the chat while it was read.
+        if (!(await svc.stillAllowed([chat])).has(chat.id)) throw new UserFacingError(withdrawnMessage(chat));
         const notes: string[] = [];
         if (args.unread_only) {
           notes.push(
@@ -375,6 +404,15 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         };
         await Promise.all(Array.from({ length: Math.min(3, selected.length) }, worker));
         const notFetched = selected.filter((_, i) => !results[i]);
+        // Leave out chats the user stopped allowing while they were read.
+        const still = await svc.stillAllowed(results.filter((r) => r?.res).map((r) => r!.chat));
+        let withdrawn = 0;
+        for (let i = 0; i < results.length; i++) {
+          if (results[i]?.res && !still.has(results[i]!.chat.id)) {
+            results[i] = undefined as unknown as Fetched;
+            withdrawn++;
+          }
+        }
 
         const budgetTotal = svc.config().max_output_chars - head.join("\n").length - 500;
         let used = 0;
@@ -406,6 +444,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           used += rendered.text.length + 2;
           blocks.push(rendered.text);
         }
+        if (withdrawn) blocks.push(`Left out ${withdrawn} chat${withdrawn === 1 ? "" : "s"} that the user stopped allowing while they were read.`);
         if (skipped.length) {
           blocks.push(`Left out to fit the output limit (read them with get_messages and unread_only): ${skipped.join("; ")}`);
         }
@@ -461,6 +500,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
           if (res.failed.length > shown.length) shown.push(`and ${res.failed.length - shown.length} more`);
           tail.push(`Couldn't search ${res.failed.length} chat${res.failed.length === 1 ? "" : "s"}: ${shown.join("; ")}.`);
         }
+        if (res.withdrawn) tail.push(`Left out matches from ${res.withdrawn} chat${res.withdrawn === 1 ? "" : "s"} that the user stopped allowing during the search.`);
         if (res.more) tail.push("More matches exist; narrow the search or raise limit (max 200).");
         if (res.stopped) {
           tail.push(`${res.stopped} Not searched yet: ${res.notSearched.map((c) => `${c.title} (id ${c.id})`).join("; ")}. Search them later, one chat at a time.`);
@@ -579,6 +619,16 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         await Promise.all(Array.from({ length: Math.min(3, list.length) }, worker));
         const done = infos.findIndex((x) => x === undefined);
         const reviewed = done === -1 ? list.length : done;
+        // Recent messages only from chats still allowed now: the user may have stopped allowing one meanwhile.
+        const sampled = list.slice(0, reviewed).filter((_, i) => infos[i]?.samples?.length);
+        const still = await svc.stillAllowed(sampled);
+        for (let i = 0; i < reviewed; i++) {
+          const info = infos[i];
+          if (info?.samples?.length && !still.has(list[i]!.id)) {
+            info.samples = undefined;
+            info.samplesHidden = true;
+          }
+        }
 
         const blocks: string[] = [header];
         blocks[0] += ` ${args.samples > 0 ? timeZoneNote() : DATA_NOTE}`;
@@ -702,7 +752,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         });
         return `Allowed: ${added.join("; ")}. Saved in ${store.configPath}.${skipped.length ? ` Skipped: ${skipped.join("; ")}.` : ""}`;
       });
-      return pending ?? result;
+      return pending && !result.isError ? pending : result;
     },
   );
 
@@ -770,6 +820,7 @@ function registerDeliveryTool(server: McpServer, svc: TelegramService): void {
         const { parts, dropped } = splitDigest(args.text);
         if (!parts.length) throw new UserFacingError("The digest is empty.");
         const res = await svc.deliver(delivery.chat, parts.map(toTelegramHtml));
+        if (res.stopped && !res.sent) return `Nothing was sent: ${res.stopped}.`;
         if (res.stopped) return `Sent ${res.sent} of ${parts.length} messages to ${res.title}, then stopped: ${res.stopped}.`;
         const more = dropped ? ` ${dropped} more part${dropped === 1 ? " was" : "s were"} not sent because the digest is too long; send a shorter one.` : "";
         return `Sent the digest to ${res.title} as ${res.sent} message${res.sent === 1 ? "" : "s"}.${more}`;
@@ -890,7 +941,7 @@ function registerWriteTools(server: McpServer, svc: TelegramService): void {
         await svc.setArchived(chats, args.archived);
         return `${args.archived ? "Archived" : "Unarchived"}: ${chats.map((c) => c.title).join(", ")}.`;
       });
-      return pending ?? result;
+      return pending && !result.isError ? pending : result;
     },
   );
 
@@ -921,7 +972,7 @@ function registerWriteTools(server: McpServer, svc: TelegramService): void {
         const what = seconds === 0 ? "Unmuted" : seconds === Number.POSITIVE_INFINITY ? "Muted forever" : `Muted for ${args.duration}`;
         return reportEach(what, await eachChat(chats, (chat) => svc.setMuted(chat, seconds)));
       });
-      return pending ?? result;
+      return pending && !result.isError ? pending : result;
     },
   );
 
@@ -963,7 +1014,7 @@ function registerWriteTools(server: McpServer, svc: TelegramService): void {
         const res = await svc.editFolder(args.folder, chats, "add", args.create);
         return `${res.created ? `Created folder "${res.title}" with` : `Added to folder "${res.title}"`}: ${chats.map((c) => c.title).join(", ")}.`;
       });
-      return pending ?? result;
+      return pending && !result.isError ? pending : result;
     },
   );
 
@@ -1017,7 +1068,7 @@ function registerWriteTools(server: McpServer, svc: TelegramService): void {
         }
         return out.join("\n");
       });
-      return pending ?? result;
+      return pending && !result.isError ? pending : result;
     },
   );
 

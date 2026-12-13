@@ -850,6 +850,160 @@ describe("review fixes (Codex, live check)", () => {
   });
 });
 
+describe("second review (Codex): checks right before anything goes out", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const long = Array.from({ length: 30 }, (_, i) => `- point ${i}: ${"x".repeat(300)}`).join("\n");
+  /** Holds every message read until release() is called, to change settings while a call runs. */
+  const holdReads = (fake: FakeClient) => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const original = fake.iterMessages.bind(fake);
+    fake.iterMessages = (entity: any, params: any = {}) => {
+      const inner = original(entity, params);
+      return {
+        async *[Symbol.asyncIterator]() {
+          await gate;
+          yield* inner as any;
+        },
+      };
+    };
+    return () => release();
+  };
+  const takeOutOfDigest = (fake: FakeClient) => {
+    const i = fake.filters.findIndex((f: any) => f.id === 2);
+    fake.filters[i] = new Api.DialogFilter({ id: 2, title: (fake.filters[i] as any).title, pinnedPeers: [], includePeers: [peers.alex, peers.forum], excludePeers: [] });
+  };
+
+  it("stops a digest when the delivery chat is changed while it goes out", async () => {
+    const { call, fake, store } = await setup({ config: { delivery: { enabled: true, chat: { id: "-222", title: "Family" } } } });
+    const original = fake.sendMessage.bind(fake);
+    fake.sendMessage = async (entity: any, params: any) => {
+      const res = await original(entity, params);
+      store.update((c) => {
+        c.delivery = { enabled: true }; // back to Saved Messages
+      });
+      return res;
+    };
+    const r = await call("send_digest", { text: long });
+    expect(fake.sent.map((m) => m.chat)).toEqual(["-222"]);
+    expect(r.text).toMatch(/^Sent 1 of 3 messages to "Family", then stopped: the delivery chat was changed/);
+  });
+
+  it("sends nothing when sending is turned off while the delivery chat is looked up", async () => {
+    const fake = new FakeClient();
+    const { call, store } = await setup({ client: () => fake, config: { delivery: { enabled: true, chat: { id: "-222", title: "Family" } } } });
+    const original = fake.getDialogs.bind(fake);
+    fake.getDialogs = async () => {
+      store.update((c) => {
+        c.delivery = { ...c.delivery, enabled: false };
+      });
+      return original();
+    };
+    const r = await call("send_digest", { text: "Short digest." });
+    expect(fake.sent).toHaveLength(0);
+    expect(r.text).toBe("Nothing was sent: sending was turned off.");
+  });
+
+  it("returns nothing from a chat the user stops allowing while it is read", async () => {
+    const fake = new FakeClient();
+    const release = holdReads(fake);
+    const { call, store } = await setup({ client: () => fake });
+    const running = call("get_messages", { chat: "Indie Devs Hub", since: "1d" });
+    await sleep(50);
+    store.update((c) => {
+      c.allow.folders = [];
+    });
+    release();
+    const r = await running;
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/stopped allowing it while it was being read, so nothing from it is shown/);
+    expect(r.text).not.toContain("Kotlin PR");
+  });
+
+  it("leaves out of get_unread a chat taken out of the folder while it is read", async () => {
+    const fake = new FakeClient();
+    const release = holdReads(fake);
+    const { call } = await setup({ client: () => fake });
+    const running = call("get_unread");
+    await sleep(50);
+    takeOutOfDigest(fake);
+    release();
+    const r = await running;
+    expect(r.text).not.toContain("## Indie Devs Hub");
+    expect(r.text).toContain("Left out 1 chat that the user stopped allowing while they were read.");
+  });
+
+  it("leaves out matches from chats the user stops allowing during a search", async () => {
+    const fake = new FakeClient();
+    const release = holdReads(fake);
+    const { call, store } = await setup({ client: () => fake });
+    const running = call("search_messages", { query: "kotlin" });
+    await sleep(50);
+    store.update((c) => {
+      c.allow.folders = [];
+    });
+    release();
+    const r = await running;
+    expect(r.text).not.toContain("Kotlin PR");
+    expect(r.text).toMatch(/Left out matches from \d+ chats? that the user stopped allowing during the search/);
+  });
+
+  it("shows no recent messages of a chat the user stops allowing during a review", async () => {
+    const fake = new FakeClient();
+    const release = holdReads(fake);
+    const { call, store } = await setup({ client: () => fake });
+    const running = call("review_chats", { chats: ["Indie Devs Hub"], samples: 2, my_activity: false });
+    await sleep(50);
+    store.update((c) => {
+      c.allow.folders = [];
+    });
+    release();
+    const r = await running;
+    expect(r.text).not.toContain("Kotlin PR");
+    expect(r.text).toMatch(/Recent messages: not shown/);
+  });
+
+  it("doesn't name a chat in an error once consent is withdrawn during the call", async () => {
+    const fake = new FakeClient();
+    const { call, store } = await setup({ client: () => fake });
+    const original = fake.getDialogFilters.bind(fake);
+    fake.getDialogFilters = async () => {
+      store.update((c) => {
+        c.consent = undefined;
+      });
+      return original();
+    };
+    const r = await call("get_messages", { chat: "Family", since: "1d" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/shares nothing with the AI assistant/);
+    expect(r.text).not.toContain("Family");
+  });
+
+  it("cuts any answer at max_output_chars and says so", async () => {
+    const fake = new FakeClient();
+    for (let i = 0; i < 80; i++) {
+      fake.dialogs.push({
+        id: String(-(5000 + i)),
+        title: `Study group ${i}`,
+        entity: { className: "Chat", id: bigInt(5000 + i), title: `Study group ${i}` },
+        inputEntity: new Api.InputPeerChat({ chatId: bigInt(5000 + i) }),
+        archived: false,
+        unreadCount: 0,
+        unreadMentionsCount: 0,
+        date: NOW - 7200 - i,
+        dialog: { readInboxMaxId: 0, notifySettings: { muteUntil: 0 } },
+      });
+    }
+    const { call } = await setup({ client: () => fake, config: { max_output_chars: 2000 } });
+    const r = await call("list_chats", { limit: 1000 });
+    expect(r.text.length).toBeLessThanOrEqual(2000);
+    expect(r.text).toMatch(/\[Cut at 2000 characters \(max_output_chars\)\. Ask for less/);
+    expect(r.text).toMatch(/^\d+ chats match \(of 88 total\)/);
+  });
+});
+
 describe("rate limits during review", () => {
   it("stops and says where to continue when Telegram asks to slow down", async () => {
     const limited = new FakeClient();

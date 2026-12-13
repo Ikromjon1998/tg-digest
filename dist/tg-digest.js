@@ -91229,6 +91229,7 @@ function createTelegramClient(session, apiId, apiHash) {
     systemVersion: `${process.platform}`
   });
 }
+var withdrawnMessage = (chat) => `Claude may no longer read "${chat.title}": the user stopped allowing it while it was being read, so nothing from it is shown.`;
 function friendlyError(err) {
   const e = err;
   const raw = String(e?.errorMessage ?? e?.message ?? err);
@@ -91575,6 +91576,17 @@ ${list}` : res.error);
     }
     return out;
   }
+  /**
+   * Which of these chats may still be read, by the allow list and the folders as they are now. Called after messages
+   * were fetched and before they are returned, so a chat the user stops allowing while a call runs isn't shared.
+   * One request (the folders); none for an empty list.
+   */
+  async stillAllowed(chats) {
+    if (!chats.length) return /* @__PURE__ */ new Set();
+    const policy = this.config();
+    const folders = await this.folders(true);
+    return new Set(chats.filter((c) => !contentBlocked(c) && checkAccess(c, policy, folders).allowed).map((c) => c.id));
+  }
   async history(chat, opts) {
     if (contentBlocked(chat)) throw new UserFacingError(BLOCKED_REASON);
     if (opts.unreadOnly && chat.unreadCount === 0) return { msgs: [], more: false };
@@ -91686,13 +91698,31 @@ ${list}` : res.error);
       entry.msgs.push(normalizeMessage(m, { chat, nameOf: this.nameOf }));
       results.set(chat.id, entry);
     }
+    const still = await this.stillAllowed([...results.values()].map((e) => e.chat));
+    let withdrawn = 0;
+    for (const id of [...results.keys()]) {
+      if (!still.has(id)) {
+        results.delete(id);
+        withdrawn++;
+      }
+    }
+    if (opts.chat && withdrawn) throw new UserFacingError(withdrawnMessage(opts.chat));
     for (const entry of results.values()) {
       entry.msgs.sort((a, b) => a.date - b.date);
       if (entry.chat.forum) entry.topicTitles = await this.topicTitles(entry.chat, entry.msgs);
     }
     const failedAt = new Set(failed.map((f) => f.index));
     const notSearched = stopped ? targets.filter((_, i) => !done.has(i) && !failedAt.has(i)) : [];
-    return { results, more, searched: done.size, allowedChats, notSearched, failed: failed.map(({ chat, error: error62 }) => ({ chat, error: error62 })), stopped };
+    return {
+      results,
+      more,
+      searched: done.size,
+      allowedChats,
+      notSearched,
+      failed: failed.map(({ chat, error: error62 }) => ({ chat, error: error62 })),
+      withdrawn,
+      stopped
+    };
   }
   // ---- Reviewing chats for a cleanup ----
   /** Description and member count (cached), the user's own activity, and optionally recent messages. */
@@ -91781,13 +91811,13 @@ ${list}` : res.error);
     }
     let sent = 0;
     for (const message of htmlParts) {
-      if (sent > 0) {
-        if (!this.config().delivery.enabled) return { title, sent, stopped: "sending was turned off" };
-        try {
-          this.assertReady();
-        } catch (err) {
-          return { title, sent, stopped: err instanceof Error ? err.message : String(err) };
-        }
+      const now = this.config();
+      if (!now.delivery.enabled) return { title, sent, stopped: "sending was turned off" };
+      if ((now.delivery.chat?.id ?? "me") !== (target?.id ?? "me")) return { title, sent, stopped: "the delivery chat was changed" };
+      try {
+        this.assertReady();
+      } catch (err) {
+        return { title, sent, stopped: err instanceof Error ? err.message : String(err) };
       }
       await this.call((c) => c.sendMessage(peer, { message, parseMode: "html", linkPreview: false }));
       sent++;
@@ -91892,12 +91922,28 @@ var DEFAULT_MAX_REQUEST_BODY_SIZE = 4 * 1024 * 1024;
 // src/tools.ts
 var ok = (text) => ({ content: [{ type: "text", text }] });
 var fail = (text) => ({ content: [{ type: "text", text }], isError: true });
+function capOutput(text, max) {
+  if (text.length <= max) return text;
+  const note = `
+
+[Cut at ${max} characters (max_output_chars). Ask for less: a filter, a smaller limit or a shorter time range.]`;
+  const room = Math.max(0, max - note.length);
+  const lineEnd = text.lastIndexOf("\n", room);
+  return text.slice(0, lineEnd > room / 2 ? lineEnd : room) + note;
+}
 async function runTool(fn, svc) {
   try {
     const text = await fn();
     svc?.assertReady();
-    return ok(text);
+    return ok(svc ? capOutput(text, svc.config().max_output_chars) : text);
   } catch (err) {
+    if (svc) {
+      try {
+        svc.assertReady();
+      } catch (gate) {
+        return fail(gate instanceof Error ? gate.message : String(gate));
+      }
+    }
     if (err instanceof UserFacingError) return fail(err.message);
     return fail(`Error: ${friendlyError(err)}`);
   }
@@ -92077,6 +92123,7 @@ function createMcpServer(svc, store2, limits = {}) {
         limit: args.limit,
         includeService: args.include_service
       });
+      if (!(await svc.stillAllowed([chat])).has(chat.id)) throw new UserFacingError(withdrawnMessage(chat));
       const notes = [];
       if (args.unread_only) {
         notes.push(
@@ -92175,6 +92222,14 @@ ${body.text}`;
       };
       await Promise.all(Array.from({ length: Math.min(3, selected.length) }, worker));
       const notFetched = selected.filter((_, i) => !results[i]);
+      const still = await svc.stillAllowed(results.filter((r) => r?.res).map((r) => r.chat));
+      let withdrawn = 0;
+      for (let i = 0; i < results.length; i++) {
+        if (results[i]?.res && !still.has(results[i].chat.id)) {
+          results[i] = void 0;
+          withdrawn++;
+        }
+      }
       const budgetTotal = svc.config().max_output_chars - head.join("\n").length - 500;
       let used = 0;
       const blocks = [];
@@ -92206,6 +92261,7 @@ Could not read: ${r.error ?? "unknown error"}`);
         used += rendered.text.length + 2;
         blocks.push(rendered.text);
       }
+      if (withdrawn) blocks.push(`Left out ${withdrawn} chat${withdrawn === 1 ? "" : "s"} that the user stopped allowing while they were read.`);
       if (skipped.length) {
         blocks.push(`Left out to fit the output limit (read them with get_messages and unread_only): ${skipped.join("; ")}`);
       }
@@ -92250,6 +92306,7 @@ ${blocks.join("\n\n")}`.trimEnd();
         if (res.failed.length > shown.length) shown.push(`and ${res.failed.length - shown.length} more`);
         tail.push(`Couldn't search ${res.failed.length} chat${res.failed.length === 1 ? "" : "s"}: ${shown.join("; ")}.`);
       }
+      if (res.withdrawn) tail.push(`Left out matches from ${res.withdrawn} chat${res.withdrawn === 1 ? "" : "s"} that the user stopped allowing during the search.`);
       if (res.more) tail.push("More matches exist; narrow the search or raise limit (max 200).");
       if (res.stopped) {
         tail.push(`${res.stopped} Not searched yet: ${res.notSearched.map((c) => `${c.title} (id ${c.id})`).join("; ")}. Search them later, one chat at a time.`);
@@ -92350,6 +92407,15 @@ ${blocks.join("\n\n")}`.trimEnd();
       await Promise.all(Array.from({ length: Math.min(3, list.length) }, worker));
       const done = infos.findIndex((x) => x === void 0);
       const reviewed = done === -1 ? list.length : done;
+      const sampled = list.slice(0, reviewed).filter((_, i) => infos[i]?.samples?.length);
+      const still = await svc.stillAllowed(sampled);
+      for (let i = 0; i < reviewed; i++) {
+        const info = infos[i];
+        if (info?.samples?.length && !still.has(list[i].id)) {
+          info.samples = void 0;
+          info.samplesHidden = true;
+        }
+      }
       const blocks = [header];
       blocks[0] += ` ${args.samples > 0 ? timeZoneNote() : DATA_NOTE}`;
       for (let i = 0; i < reviewed; i++) {
@@ -92468,7 +92534,7 @@ ${blocks.join("\n\n")}`.trimEnd();
         });
         return `Allowed: ${added.join("; ")}. Saved in ${store2.configPath}.${skipped.length ? ` Skipped: ${skipped.join("; ")}.` : ""}`;
       });
-      return pending ?? result;
+      return pending && !result.isError ? pending : result;
     }
   );
   server.registerTool(
@@ -92527,6 +92593,7 @@ function registerDeliveryTool(server, svc) {
       const { parts, dropped } = splitDigest(args.text);
       if (!parts.length) throw new UserFacingError("The digest is empty.");
       const res = await svc.deliver(delivery2.chat, parts.map(toTelegramHtml));
+      if (res.stopped && !res.sent) return `Nothing was sent: ${res.stopped}.`;
       if (res.stopped) return `Sent ${res.sent} of ${parts.length} messages to ${res.title}, then stopped: ${res.stopped}.`;
       const more = dropped ? ` ${dropped} more part${dropped === 1 ? " was" : "s were"} not sent because the digest is too long; send a shorter one.` : "";
       return `Sent the digest to ${res.title} as ${res.sent} message${res.sent === 1 ? "" : "s"}.${more}`;
@@ -92622,7 +92689,7 @@ function registerWriteTools(server, svc) {
         await svc.setArchived(chats, args.archived);
         return `${args.archived ? "Archived" : "Unarchived"}: ${chats.map((c) => c.title).join(", ")}.`;
       });
-      return pending ?? result;
+      return pending && !result.isError ? pending : result;
     }
   );
   server.registerTool(
@@ -92651,7 +92718,7 @@ function registerWriteTools(server, svc) {
         const what = seconds === 0 ? "Unmuted" : seconds === Number.POSITIVE_INFINITY ? "Muted forever" : `Muted for ${args.duration}`;
         return reportEach(what, await eachChat(chats, (chat) => svc.setMuted(chat, seconds)));
       });
-      return pending ?? result;
+      return pending && !result.isError ? pending : result;
     }
   );
   server.registerTool(
@@ -92688,7 +92755,7 @@ function registerWriteTools(server, svc) {
         const res = await svc.editFolder(args.folder, chats, "add", args.create);
         return `${res.created ? `Created folder "${res.title}" with` : `Added to folder "${res.title}"`}: ${chats.map((c) => c.title).join(", ")}.`;
       });
-      return pending ?? result;
+      return pending && !result.isError ? pending : result;
     }
   );
   server.registerTool(
@@ -92739,7 +92806,7 @@ function registerWriteTools(server, svc) {
         }
         return out.join("\n");
       });
-      return pending ?? result;
+      return pending && !result.isError ? pending : result;
     }
   );
   server.registerTool(

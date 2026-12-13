@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type ChatInfo, type FolderInfo, allowEntryMatches, chatLink, checkAccess, chatMatchesRef, contentBlocked, folderContains, idsFromRef, nameKey, policyAllows, resolveChat, usernameFromRef } from "../src/access.js";
 import { ConfigStore, configDir, defaultConfig } from "../src/config.js";
+import { redact } from "../scripts/redact.mjs";
 import { checkDeliveryChat, splitDigest, toTelegramHtml } from "../src/deliver.js";
 import { describeMedia, isChannelAutoForward, normalizeMessage, renderChat } from "../src/format.js";
 import { chatInfoFromDialog, friendlyError } from "../src/telegram.js";
@@ -369,3 +370,15 @@ describe("manifests", () => {
     for (const f of files) expect(readFileSync(join(root, f), "utf8"), f).not.toMatch(/github:ikromjon1998/i);
   });
 });
+
+describe("live check output", () => {
+  it("removes names, links, usernames and ids, and keeps only the first line", () => {
+    const out = redact(
+      `Claude isn't allowed to read "Family" (id -1001234567890). Open https://t.me/c/1234567890/5 or t.me/somegroup, or ask @alex_k. Telegram asked to slow down for 27 seconds.\nsecond line`,
+    );
+    expect(out).not.toMatch(/Family|1234567890|t\.me|somegroup|alex_k|second line/);
+    expect(out).toContain('"…"');
+    expect(out).toContain("27 seconds");
+  });
+});
+

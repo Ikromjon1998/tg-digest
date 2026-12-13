@@ -120,7 +120,7 @@ Some limits protect your privacy, some follow Telegram's rules, and some keep an
 
 **What it reads**
 
-- **No channel posts and no bot chats,** even if you allow them, because of Telegram's [sponsored-message rules](#telegrams-terms). Your assistant sees their names, unread counts and links, and can still organize, mute, archive or leave them. Channel posts copied into a group show up only as a placeholder.
+- **No channel posts and no bot chats,** even if you allow them, because of Telegram's [sponsored-message rules](#telegrams-terms). Your assistant sees their names, unread counts and links, and can still organize, mute, archive or leave them. In a channel's discussion group, the automatic copies of the channel's posts show up only as a placeholder. A post that someone forwards into a chat by hand is part of that chat and is shown like any other message.
 - **Only the chats you allow.** Your assistant sees the names and unread counts of all your chats, but message text only from allowed ones. Access follows your folders as they are at that moment: if you take a chat out of the folder, or mute or archive it while the folder leaves those out, your assistant can't read it any more. The folder option "exclude read chats" is ignored, so reading a chat doesn't change access.
 - **Folder names match loosely.** Case, extra spaces and look-alike characters don't count, so "Digest" and "DIGEST" are the same folder. If two of your folders match one allowed name, both count, and `status` warns you.
 - **Text only.** Photos, videos, voice messages and files appear as labels, such as *[photo]*, *[voice message 0:42]* or *[file: report.pdf]*, next to their captions. Nothing is downloaded, images aren't looked at and voice messages aren't transcribed.
@@ -131,7 +131,7 @@ Some limits protect your privacy, some follow Telegram's rules, and some keep an
 - `get_unread`: by default up to 25 chats (at most 100), chats that mention you first, with the newest 80 unread messages in each and long messages cut after 1,000 characters. It uses a chat list up to 30 seconds old, so a message that arrived seconds ago may show up only on the next request.
 - `search_messages`: the 40 most recently active chats you allowed, up to 200 matches. To search a chat that isn't among them, name it. Telegram's search matches words, not meaning.
 - `get_messages`: up to 1,000 messages from one chat. `review_chats`: about 90 seconds per request; a long review continues page by page.
-- One answer to your assistant is at most 50,000 characters by default (`max_output_chars` in `config.json`). A digest that `send_digest` sends is at most 30,000 characters, as up to 12 messages.
+- One answer to your assistant is at most 50,000 characters by default (`max_output_chars` in `config.json`). A longer answer is cut, and the cut is marked. A digest that `send_digest` sends is at most 30,000 characters, as up to 12 messages.
 
 **Telegram's rate limits**
 
