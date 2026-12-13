@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0
+
+**After updating, run `npx -y tg-digest consent` once:** the data notice changed (version 3), and the server shares nothing until you accept it.
+
+- **Channel posts and bot chats are never read.** Telegram requires apps that open them to show its sponsored messages and to count one as seen only when it is on screen, which an AI assistant can't guarantee. They still appear by name, with unread counts and links, in `get_unread`, and can be organized, muted, archived and left. Copies of channel posts in discussion groups show only as placeholders. The block comes before `allow_all`, allowed folders and saved entries.
+- **No sponsored-message calls.** tg-digest no longer requests ads or reports ad views. Earlier versions reported a view as soon as they fetched an ad.
+- **Consent is checked on every call,** also when the answer comes from a cache and before a digest is sent, so `consent --revoke` stops a running server at once.
+- **Search queries only the chats you allowed,** one chat per request, the most recently active first (up to 40), instead of a global search filtered afterwards. It no longer tells the assistant how many matches were in other chats, and it stops at Telegram's first "slow down" with a list of the chats left.
+- **Widening access needs your own confirmation.** `allow_chats`, and `add_to_folder` into a folder on the allow list, ask you directly. Apps that can't show the question get a terminal command instead.
+- **`remove_from_folder` never makes a chat readable.** It keeps existing exclusions, and excludes a chat that the folder includes by type, so the chat really leaves the folder.
+- **`write-tools off` takes effect at once,** not only after a restart.
+- `send_digest` no longer names the delivery chat in its description. `review_chats` no longer counts your posts in channels.
+- Honest wording about Telegram's terms in the README, DISCLAIMER and consent notice: section 1.5 may cover what tg-digest does, what Telegram can do about it, and that per-user API keys are a design choice, not a legal shield.
+- README: an example digest, an architecture and data-flow diagram, a table of supported AI apps, a roadmap, and npm downloads, Node.js and GitHub stars badges. Dependabot opens grouped updates for npm and GitHub Actions.
+
 ## 0.6.2
 
 - **The allow list matches ids exactly.** A saved id now opens only the chat with exactly that id. Before, allowing the person `123` also opened the group `-123` and the channel `-100123`.

@@ -122,9 +122,27 @@ export function allowEntryMatches(chat: ChatInfo, entry: string): boolean {
   return chatMatchesRef(chat, e);
 }
 
-export type AccessDecision = { allowed: true; via: string } | { allowed: false };
+/**
+ * Channel posts and bot chats are never read. Telegram requires apps that open channels (and bot chats) to show
+ * its sponsored messages and count their views on screen, which a server feeding an AI assistant can't do.
+ * This comes before every allow rule: allow_all, allowed folders and saved entries can't open them.
+ */
+export function contentBlocked(chat: ChatInfo): boolean {
+  return chat.kind === "channel" || chat.kind === "bot";
+}
+
+export const BLOCKED_REASON =
+  "tg-digest doesn't read channel posts or bot chats: Telegram requires apps that open them to show its sponsored messages, which an AI assistant can't do reliably.";
+
+export type AccessDecision = { allowed: true; via: string } | { allowed: false; blocked?: boolean };
 
 export function checkAccess(chat: ChatInfo, policy: AllowPolicy, folders: FolderInfo[]): AccessDecision {
+  if (contentBlocked(chat)) return { allowed: false, blocked: true };
+  return policyAllows(chat, policy, folders);
+}
+
+/** The allow rules alone, without the channel and bot block: used to list allowed channels by name. */
+export function policyAllows(chat: ChatInfo, policy: AllowPolicy, folders: FolderInfo[]): AccessDecision {
   if (policy.allow_all) return { allowed: true, via: "allow_all" };
   for (const ref of policy.allow.chats) {
     if (allowEntryMatches(chat, ref)) return { allowed: true, via: `chat "${ref}"` };
@@ -166,6 +184,15 @@ export function resolveChat(chats: ChatInfo[], ref: string, opts: { exactOnly?: 
     return { error: `"${r}" matches ${partial.length} chats. Use the exact title or the id.`, candidates: partial.slice(0, 10) };
   }
   return { error: `No chat matches "${r}". Call list_chats to see names and ids.`, candidates: [] };
+}
+
+/** A t.me link that opens the chat (public) or its first unread message (private channels and supergroups). */
+export function chatLink(chat: ChatInfo): string | undefined {
+  if (chat.usernames[0]) return `https://t.me/${chat.usernames[0]}`;
+  if ((chat.kind === "channel" || chat.kind === "supergroup") && chat.id.startsWith("-100")) {
+    return `https://t.me/c/${chat.id.slice(4)}/${chat.readInboxMaxId + 1}`;
+  }
+  return undefined;
 }
 
 export function describeChat(c: ChatInfo): string {

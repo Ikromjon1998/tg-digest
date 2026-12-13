@@ -5,17 +5,21 @@ import bigInt from "big-integer";
 import { Api, Logger, TelegramClient, utils } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import {
+  BLOCKED_REASON,
   type ChatInfo,
   type ChatKind,
   type FolderInfo,
+  chatLink,
   checkAccess,
+  contentBlocked,
   describeChat,
+  folderContains,
   foldersOf,
   resolveChat,
 } from "./access.js";
 import type { Config, ConfigStore } from "./config.js";
 import { DEFAULT_FOLDER, consentOutdated, hasConsent } from "./config.js";
-import { type SimpleMsg, type SponsoredInfo, displayName, normalizeMessage } from "./format.js";
+import { type SimpleMsg, displayName, isChannelAutoForward, normalizeMessage } from "./format.js";
 import { VERSION } from "./version.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -184,10 +188,14 @@ export interface ReviewInfo {
   samples?: SimpleMsg[];
   /** Samples were asked for but the chat isn't readable. */
   samplesHidden?: boolean;
+  /** Samples were asked for, but it is a channel or bot chat, which tg-digest never reads. */
+  samplesBlocked?: boolean;
   errors: string[];
 }
 
 const CACHE_MS = 60_000;
+/** At most this many allowed chats are searched in one call, newest activity first. */
+const SEARCH_MAX_CHATS = 40;
 const FULL_INFO_CACHE_MS = 30 * 60_000;
 /** Connecting includes the key exchange and the first request; Telegram normally answers in a few seconds. */
 export const CONNECT_TIMEOUT_MS = Number(process.env.TG_DIGEST_CONNECT_TIMEOUT_MS ?? 30_000);
@@ -238,6 +246,8 @@ export class TelegramService {
   }
 
   async getClient(): Promise<TelegramClient> {
+    // Checked on every call, not only when connecting, so `consent --revoke` stops a running server at once.
+    this.assertReady();
     if (this.client) return this.client;
     if (!this.connecting) {
       this.connecting = this.connect().finally(() => {
@@ -247,19 +257,28 @@ export class TelegramService {
     return this.connecting;
   }
 
+  /** Logged in and, for the MCP server, the owner's consent recorded. Checked before every call and cache read. */
+  private assertReady(): void {
+    const cfg = this.store.load();
+    if (!cfg.api_id || !cfg.api_hash || !this.store.loadSession()) {
+      throw new UserFacingError(
+        `tg-digest is not logged in to Telegram yet. Log in once in a terminal (it asks for the api_id and api_hash from https://my.telegram.org, then your phone number and a login code): ${loginCommand()}`,
+      );
+    }
+    if (!this.requireConsent || hasConsent(cfg)) return;
+    throw new UserFacingError(
+      consentOutdated(cfg)
+        ? `tg-digest's notice changed since the account owner accepted it, so it shares nothing until they read and accept the new version once in a terminal: ${cliCommand("consent")}`
+        : `tg-digest shares nothing with the AI assistant until the account owner agrees to it. They have to read and accept the data notice once in a terminal: ${cliCommand("consent")}`,
+    );
+  }
+
   private async connect(): Promise<TelegramClient> {
     const cfg = this.store.load();
     const session = this.store.loadSession();
     if (!cfg.api_id || !cfg.api_hash || !session) {
       throw new UserFacingError(
         `tg-digest is not logged in to Telegram yet. Log in once in a terminal (it asks for the api_id and api_hash from https://my.telegram.org, then your phone number and a login code): ${loginCommand()}`,
-      );
-    }
-    if (this.requireConsent && !hasConsent(cfg)) {
-      throw new UserFacingError(
-        consentOutdated(cfg)
-          ? `tg-digest's notice changed since the account owner accepted it, so it shares nothing until they read and accept the new version once in a terminal: ${cliCommand("consent")}`
-          : `tg-digest shares nothing with the AI assistant until the account owner agrees to it. They have to read and accept the data notice once in a terminal: ${cliCommand("consent")}`,
       );
     }
     let client: TelegramClient;
@@ -337,6 +356,7 @@ export class TelegramService {
   };
 
   async chats(force = false): Promise<ChatInfo[]> {
+    this.assertReady(); // also when the answer comes from the cache
     if (!force && this.chatsCache && Date.now() - this.chatsCache.at < CACHE_MS) return this.chatsCache.chats;
     const dialogs = await this.call((c) => c.getDialogs({ ignoreMigrated: true }));
     const chats: ChatInfo[] = [];
@@ -352,6 +372,7 @@ export class TelegramService {
   }
 
   async folders(force = false): Promise<FolderInfo[]> {
+    this.assertReady(); // also when the answer comes from the cache
     if (!force && this.foldersCache && Date.now() - this.foldersCache.at < CACHE_MS) return this.foldersCache.folders;
     const res: Any = await this.call((c) => c.getDialogFilters());
     const raw: Any[] = Array.isArray(res) ? res : (res?.filters ?? []);
@@ -387,6 +408,10 @@ export class TelegramService {
   /** A chat whose messages Claude may read; explains how to allow it otherwise. */
   async readable(ref: string): Promise<{ chat: ChatInfo; via: string }> {
     const chat = await this.resolveAny(ref);
+    if (contentBlocked(chat)) {
+      const link = chatLink(chat);
+      throw new UserFacingError(`"${chat.title}" is a ${chat.kind === "bot" ? "bot chat" : "channel"}. ${BLOCKED_REASON}${link ? ` The user can open it in Telegram: ${link}` : ""}`);
+    }
     const decision = await this.access(chat);
     if (!decision.allowed) {
       const cfg = this.config();
@@ -404,6 +429,7 @@ export class TelegramService {
   }
 
   async history(chat: ChatInfo, opts: HistoryOptions): Promise<HistoryResult> {
+    if (contentBlocked(chat)) throw new UserFacingError(BLOCKED_REASON);
     if (opts.unreadOnly && chat.unreadCount === 0) return { msgs: [], more: false };
     const input = this.inputOf(chat);
     // Service messages are skipped below, so ask for some headroom; staying under 3000 avoids teleproto's 1s pause per request.
@@ -446,71 +472,96 @@ export class TelegramService {
   }
 
   /**
-   * Telegram's API terms require clients that show channel content to support official sponsored messages.
-   * They are returned with the channel's messages and marked as such.
+   * Searches the chats Claude may read, one chat per request (messages.search), so nothing from other chats is
+   * fetched. Global search is not used: it returns matches from the whole account, and teleproto's iterMessages
+   * drops its chat-type filters. Channels and bot chats are never searched. With many allowed chats only the most
+   * recently active ones are searched, and at Telegram's first "slow down" the search stops and says what is left.
    */
-  async sponsored(chat: ChatInfo): Promise<SponsoredInfo[]> {
-    if (chat.kind !== "channel") return [];
-    try {
-      const res: Any = await this.call((c) => c.invoke(new Api.messages.GetSponsoredMessages({ peer: this.inputOf(chat) })));
-      if (res?.className !== "messages.SponsoredMessages") return [];
-      const out: SponsoredInfo[] = [];
-      for (const s of res.messages ?? []) {
-        out.push({ title: String(s.title ?? ""), message: String(s.message ?? ""), url: s.url, sponsorInfo: s.sponsorInfo });
-        await this.call((c) => c.invoke(new Api.messages.ViewSponsoredMessage({ randomId: s.randomId }))).catch(() => undefined);
-      }
-      return out;
-    } catch {
-      return [];
-    }
-  }
-
-  /** Searches one chat, or all chats (results limited to readable ones). */
   async search(
     query: string,
-    opts: { chat?: ChatInfo; since?: number; until?: number; limit: number },
+    opts: { chat?: ChatInfo; since?: number; until?: number; limit: number; maxChats?: number },
   ): Promise<{
     results: Map<string, { chat: ChatInfo; msgs: SimpleMsg[]; topicTitles?: Map<number, string> }>;
     more: boolean;
-    skippedNotAllowed: number;
+    searched: number;
+    allowedChats: number;
+    notSearched: ChatInfo[];
+    stopped?: string;
   }> {
-    const results = new Map<string, { chat: ChatInfo; msgs: SimpleMsg[]; topicTitles?: Map<number, string> }>();
-    let more = false;
-    let skippedNotAllowed = 0;
-    const chats = await this.chats();
-    const byId = new Map(chats.map((c) => [c.id, c]));
-    const params: Record<string, unknown> = { search: query, limit: opts.chat ? opts.limit + 1 : Math.min(opts.limit * 4, 400) };
-    if (opts.until !== undefined) params.offsetDate = opts.until;
-    const target = opts.chat ? this.inputOf(opts.chat) : undefined;
-    let count = 0;
-    const allowedCache = new Map<string, boolean>();
-    await this.call(async (c) => {
-      for await (const m of c.iterMessages(target, params) as AsyncIterable<Any>) {
-        if (!m || m.className === "MessageEmpty" || m.className === "MessageService") continue;
-        if (opts.since !== undefined && m.date < opts.since) break;
-        const chatId = opts.chat ? opts.chat.id : this.peerIdOf(m.peerId);
-        const chat = chatId ? byId.get(chatId) : undefined;
-        if (!chat) continue;
-        if (!allowedCache.has(chat.id)) allowedCache.set(chat.id, (await this.access(chat)).allowed);
-        if (!allowedCache.get(chat.id)) {
-          skippedNotAllowed++;
-          continue;
+    let targets: ChatInfo[];
+    let allowedChats: number;
+    if (opts.chat) {
+      targets = [opts.chat];
+      allowedChats = 1;
+    } else {
+      const policy = this.config();
+      const folders = await this.folders();
+      const allowed = (await this.chats())
+        .filter((c) => checkAccess(c, policy, folders).allowed)
+        .sort((a, b) => (b.lastMessageDate ?? 0) - (a.lastMessageDate ?? 0));
+      allowedChats = allowed.length;
+      targets = allowed.slice(0, opts.maxChats ?? SEARCH_MAX_CHATS);
+    }
+    for (const chat of targets) if (contentBlocked(chat)) throw new UserFacingError(BLOCKED_REASON);
+
+    const found: Array<{ chat: ChatInfo; raw: Any[]; more: boolean }> = [];
+    const done = new Set<number>();
+    let stopped: string | undefined;
+    let next = 0;
+    const worker = async () => {
+      while (next < targets.length && !stopped) {
+        const i = next++;
+        const chat = targets[i]!;
+        const raw: Any[] = [];
+        let more = false;
+        try {
+          await this.call(async (c) => {
+            const params: Record<string, unknown> = { search: query, limit: opts.limit + 1 };
+            if (opts.until !== undefined) params.offsetDate = opts.until;
+            for await (const m of c.iterMessages(this.inputOf(chat), params) as AsyncIterable<Any>) {
+              if (!m || m.className === "MessageEmpty" || m.className === "MessageService") continue;
+              if (opts.since !== undefined && m.date < opts.since) break;
+              // Copies of channel posts in a discussion group are channel content, which isn't read.
+              if (isChannelAutoForward(m)) continue;
+              if (raw.length >= opts.limit) {
+                more = true;
+                break;
+              }
+              raw.push(m);
+            }
+          });
+          done.add(i);
+          if (raw.length) found.push({ chat, raw, more });
+        } catch (err) {
+          if (isFlood(err)) {
+            stopped ??= (err instanceof Error ? err.message : String(err)).replace(/ Try again later\.$/, "");
+          } else if (opts.chat) {
+            throw err;
+          } else {
+            done.add(i); // one chat that can't be searched (left, private…) doesn't stop the others
+          }
         }
-        if (count >= opts.limit) {
-          more = true;
-          break;
-        }
-        count++;
-        const entry = results.get(chat.id) ?? { chat, msgs: [] };
-        entry.msgs.push(normalizeMessage(m, { chat, nameOf: this.nameOf }));
-        results.set(chat.id, entry);
       }
-    });
+    };
+    await Promise.all(Array.from({ length: Math.min(3, targets.length) }, worker));
+
+    // Keep the newest matches across all chats.
+    const all = found.flatMap((f) => f.raw.map((m) => ({ chat: f.chat, m })));
+    all.sort((a, b) => b.m.date - a.m.date || b.m.id - a.m.id);
+    const kept = all.slice(0, opts.limit);
+    const more = found.some((f) => f.more) || all.length > kept.length;
+    const results = new Map<string, { chat: ChatInfo; msgs: SimpleMsg[]; topicTitles?: Map<number, string> }>();
+    for (const { chat, m } of kept) {
+      const entry = results.get(chat.id) ?? { chat, msgs: [] };
+      entry.msgs.push(normalizeMessage(m, { chat, nameOf: this.nameOf }));
+      results.set(chat.id, entry);
+    }
     for (const entry of results.values()) {
       entry.msgs.sort((a, b) => a.date - b.date);
       if (entry.chat.forum) entry.topicTitles = await this.topicTitles(entry.chat, entry.msgs);
     }
-    return { results, more, skippedNotAllowed };
+    const notSearched = stopped ? targets.filter((_, i) => !done.has(i)) : [];
+    return { results, more, searched: done.size, allowedChats, notSearched, stopped };
   }
 
   // ---- Reviewing chats for a cleanup ----
@@ -547,8 +598,8 @@ export class TelegramService {
       }
     }
 
-    const canWrite = chat.kind === "group" || chat.kind === "supergroup" || chat.role === "creator" || chat.role === "admin";
-    if (opts.myActivity && canWrite) {
+    // Groups only: in a channel this would fetch the channel's own posts, and channel posts aren't read.
+    if (opts.myActivity && (chat.kind === "group" || chat.kind === "supergroup")) {
       try {
         const mine: Any = await this.call((c) => c.getMessages(input, { fromUser: "me", limit: 1 }));
         info.myMessages = typeof mine?.total === "number" ? mine.total : Array.isArray(mine) ? mine.length : undefined;
@@ -560,7 +611,8 @@ export class TelegramService {
     }
 
     if (opts.samples > 0) {
-      if (!opts.readable) info.samplesHidden = true;
+      if (contentBlocked(chat)) info.samplesBlocked = true;
+      else if (!opts.readable) info.samplesHidden = true;
       else {
         try {
           const res = await this.history(chat, { limit: opts.samples });
@@ -678,9 +730,26 @@ export class TelegramService {
       return { title: title.trim(), created: true };
     }
     const keep = (list: Any[]) => (list ?? []).filter((p) => !idsToChange.has(this.peerIdOf(p) ?? ""));
-    const includePeers = mode === "add" ? [...keep(existing.includePeers), ...inputs] : keep(existing.includePeers);
-    const pinnedPeers = keep(existing.pinnedPeers);
-    const excludePeers = keep(existing.excludePeers);
+    let includePeers: Any[];
+    let pinnedPeers: Any[];
+    let excludePeers: Any[];
+    if (mode === "add") {
+      // Adding takes the chats off the exclude list.
+      includePeers = [...keep(existing.includePeers), ...inputs];
+      pinnedPeers = existing.pinnedPeers ?? [];
+      excludePeers = keep(existing.excludePeers);
+    } else {
+      // Removing never touches an existing exclusion: dropping it would put a chat back into a folder that includes
+      // chats by type ("all groups") and could make it readable. A chat that the folder's type rules still match is
+      // added to the exclude list, so it really leaves the folder.
+      const info = (await this.folders()).find((f) => f.id === Number(existing.id));
+      const byRule = info ? { ...info, includeIds: new Set<string>(), excludeIds: new Set<string>() } : undefined;
+      const stillMatched = byRule ? chats.filter((c) => folderContains(byRule, c)) : [];
+      includePeers = keep(existing.includePeers);
+      pinnedPeers = keep(existing.pinnedPeers);
+      const excluded = new Set((existing.excludePeers ?? []).map((p: Any) => this.peerIdOf(p)));
+      excludePeers = [...(existing.excludePeers ?? []), ...stillMatched.filter((c) => !excluded.has(c.id)).map((c) => this.refs.get(c.id)!.input)];
+    }
     const filter = new Api.DialogFilter({
       contacts: existing.contacts,
       nonContacts: existing.nonContacts,

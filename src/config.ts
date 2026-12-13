@@ -39,8 +39,10 @@ export interface Config {
 /**
  * Bump when the disclosure changes materially, so everyone is asked again.
  * 2: adds the "as is" terms, the user's responsibilities and a link to DISCLAIMER.md.
+ * 3: says plainly that Telegram's AI terms may cover what tg-digest does, and what Telegram can do about it;
+ *    channel posts and bot chats are never read.
  */
-export const CONSENT_VERSION = 2;
+export const CONSENT_VERSION = 3;
 
 export const DISCLAIMER_URL = "https://github.com/Ikromjon1998/tg-digest/blob/main/DISCLAIMER.md";
 
@@ -61,17 +63,27 @@ What is shared. When you ask the assistant about Telegram, tg-digest sends it:
   • the names, types and unread counts of your chats,
   • the text of messages in the chats you allowed, including what other people wrote,
   • chat descriptions and member counts when you review chats.
+Channel posts and bot chats are never read, even if you allow them.
 The assistant's provider processes this under its own terms and privacy policy
 (for Claude: https://www.anthropic.com/legal/privacy). tg-digest has no server of its
 own: it sends nothing anywhere else and stores nothing except your settings and
 login on this computer.
 
+Telegram's terms and AI. Section 1.5 of Telegram's API terms and its Content
+Licensing terms prohibit using Telegram data for AI, including deploying AI
+models, not only training them. Read literally, that can cover what tg-digest
+does: it gives your messages to an AI model. Telegram has not said whether it
+does. If Telegram treats it as a breach, it can notify the account responsible
+for the app and cut off its API access after 10 days, and it bans accounts that
+misuse the API. A local model keeps your messages on this computer, but the
+terms read the same.
+
 Your responsibility. tg-digest is free, unofficial software, provided "as is",
 without warranty (MIT License). You use it at your own risk and are responsible for:
-  • following Telegram's terms. They restrict using Telegram data to train or
-    deploy AI models. tg-digest trains nothing. Turn off training on your chats in
-    your AI app: Claude: "Help Improve Claude"; ChatGPT and Codex: "Improve the
-    model for everyone"; Gemini CLI: /privacy. Local models need nothing.
+  • deciding whether to accept the risk above, and following Telegram's terms.
+    Turn off training on your chats in your AI app: Claude: "Help Improve
+    Claude"; ChatGPT and Codex: "Improve the model for everyone"; Gemini CLI:
+    /privacy. Local models need nothing.
   • other people's messages: use tg-digest for your own reading. For work chats or
     anything beyond personal use, data-protection law (GDPR) may apply to you.
   • the actions you approve, such as leaving chats.

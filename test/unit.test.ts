@@ -2,10 +2,10 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type ChatInfo, type FolderInfo, allowEntryMatches, checkAccess, chatMatchesRef, folderContains, idsFromRef, resolveChat, usernameFromRef } from "../src/access.js";
+import { type ChatInfo, type FolderInfo, allowEntryMatches, chatLink, checkAccess, chatMatchesRef, contentBlocked, folderContains, idsFromRef, policyAllows, resolveChat, usernameFromRef } from "../src/access.js";
 import { ConfigStore, configDir, defaultConfig } from "../src/config.js";
 import { checkDeliveryChat, splitDigest, toTelegramHtml } from "../src/deliver.js";
-import { describeMedia, normalizeMessage, renderChat } from "../src/format.js";
+import { describeMedia, isChannelAutoForward, normalizeMessage, renderChat } from "../src/format.js";
 import { chatInfoFromDialog, friendlyError } from "../src/telegram.js";
 import { parseDuration, parseTime } from "../src/time.js";
 
@@ -92,8 +92,18 @@ describe("allow-list entries", () => {
     expect(checkAccess(person, policy(["123456789"]), []).allowed).toBe(true);
     expect(checkAccess(group, policy(["123456789"]), []).allowed).toBe(false);
     expect(checkAccess(channel, policy(["123456789"]), []).allowed).toBe(false);
-    expect(checkAccess(channel, policy(["-100123456789"]), []).allowed).toBe(true);
+    expect(policyAllows(channel, policy(["-100123456789"]), []).allowed).toBe(true);
     expect(checkAccess(person, policy(["-100123456789"]), []).allowed).toBe(false);
+  });
+  it("never open channels or bot chats, whatever the rules say", () => {
+    const bot = chat({ id: "555", title: "Some Bot", usernames: ["somebot"], kind: "bot" });
+    for (const c of [channel, bot]) {
+      expect(contentBlocked(c)).toBe(true);
+      expect(checkAccess(c, { allow: { folders: [], chats: [c.id] }, allow_all: true }, [])).toEqual({ allowed: false, blocked: true });
+    }
+    expect(contentBlocked(group)).toBe(false);
+    expect(contentBlocked(chat({ kind: "supergroup" }))).toBe(false);
+    expect(checkAccess(group, { allow: { folders: [], chats: [] }, allow_all: true }, []).allowed).toBe(true);
   });
   it("still accept @usernames, t.me links and names typed into config.json", () => {
     expect(allowEntryMatches(person, "@someone")).toBe(true);
@@ -123,6 +133,28 @@ describe("folders and access", () => {
     expect(checkAccess(chat({ id: "-1002", usernames: ["xchat"] }), { ...cfg, allow: { folders: [], chats: ["@xchat"] } }, [])).toMatchObject({ allowed: true });
     expect(checkAccess(chat({ id: "-1002" }), { ...cfg, allow_all: true }, [])).toMatchObject({ allowed: true, via: "allow_all" });
     expect(checkAccess(chat(), { ...cfg, allow: { folders: ["digest"], chats: [] } }, [f])).toMatchObject({ allowed: true });
+  });
+});
+
+describe("links and channel posts", () => {
+  it("links public chats by name and private channels to their first unread post", () => {
+    expect(chatLink(chat({ usernames: ["technews"], kind: "channel" }))).toBe("https://t.me/technews");
+    expect(chatLink(chat({ id: "-100888", usernames: [], kind: "channel", readInboxMaxId: 41 }))).toBe("https://t.me/c/888/42");
+    expect(chatLink(chat({ id: "111", usernames: [], kind: "user" }))).toBeUndefined();
+  });
+  it("recognises the copies of channel posts in a discussion group, and only those", () => {
+    const channelPeer = { className: "PeerChannel", channelId: 444 };
+    const autoForward = { className: "Message", id: 7, date: 1, fromId: channelPeer, fwdFrom: { fromId: channelPeer }, message: "Exclusive post" };
+    const memberForward = { ...autoForward, fromId: { className: "PeerUser", userId: 5 } };
+    const postedAsChannel = { ...autoForward, fwdFrom: undefined };
+    expect(isChannelAutoForward(autoForward)).toBe(true);
+    expect(isChannelAutoForward(memberForward)).toBe(false);
+    expect(isChannelAutoForward(postedAsChannel)).toBe(false);
+    const group = chat({ kind: "supergroup" });
+    const m = normalizeMessage(autoForward, { chat: group, nameOf: () => "Tech News" });
+    expect(m).toMatchObject({ text: "", channelPost: "Tech News", sender: "Tech News" });
+    expect(renderChat(group, [m], { maxChars: 5000 }).text).toContain("[post from the channel Tech News: not shown, tg-digest doesn't read channel posts]");
+    expect(normalizeMessage(memberForward, { chat: group, nameOf: () => "Sam" }).text).toBe("Exclusive post");
   });
 });
 

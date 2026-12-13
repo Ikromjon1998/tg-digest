@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { type ChatInfo, allowEntryMatches, checkAccess, chatMatchesRef, describeChat, foldersOf, idsFromRef, resolveChat, usernameFromRef } from "./access.js";
+import { BLOCKED_REASON, type ChatInfo, allowEntryMatches, checkAccess, chatMatchesRef, contentBlocked, describeChat, foldersOf, idsFromRef, resolveChat, usernameFromRef } from "./access.js";
 import { CONSENT_VERSION, type Config, ConfigStore, DEFAULT_FOLDER, consentOutdated, consentText, hasConsent } from "./config.js";
 import { checkDeliveryChat } from "./deliver.js";
 import {
@@ -34,10 +34,11 @@ Setup
 Choose what Claude may read (names and unread counts are always visible, message text is not)
   chats [text]             List chats with ids; add --unread or --readable to filter
   folders                  List your Telegram folders
-  allow <chat>...          Allow chats: id, @username, t.me link or exact name
+  allow <chat>...          Allow chats: id, @username, t.me link or exact name (channel posts
+                           and bot chats are never read)
   allow --folder <name>... Allow every chat in these Telegram folders (default: "${DEFAULT_FOLDER}")
   disallow <chat>...       Remove chats (or --folder <name>...) from the allow list
-  allow-all on|off         Allow every chat (off by default)
+  allow-all on|off         Allow every chat and group (off by default)
   write-tools on|off       Tools that change Telegram: mark read, archive, mute, folders (off by default)
   config                   Show the settings file and allow list
 
@@ -322,6 +323,10 @@ async function allow(svc: TelegramService, args: string[], add: boolean): Promis
       if ("error" in res) {
         const list = res.candidates.map((c) => `  - ${describeChat(c)}`).join("\n");
         throw new UserFacingError(list ? `${res.error}\n${list}` : res.error);
+      }
+      if (contentBlocked(res.chat)) {
+        console.log(`Skipped ${describeChat(res.chat)}: ${BLOCKED_REASON}`);
+        continue;
       }
       entries.push({ entry: res.chat.id, label: describeChat(res.chat) });
     }

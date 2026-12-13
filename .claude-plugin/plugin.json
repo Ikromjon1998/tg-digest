@@ -1,8 +1,8 @@
 {
   "name": "tg-digest",
   "displayName": "tg-digest",
-  "version": "0.6.2",
-  "description": "Unofficial Telegram reader for Claude: summarize the chats, groups and channels you allow, catch up on unread messages, and (opt-in) organize chats into folders. Runs locally and uses the Telegram API with your own api_id. Provided as is; not affiliated with Telegram or Anthropic.",
+  "version": "0.7.0",
+  "description": "Unofficial Telegram reader for AI assistants: summarize the chats and groups you allow, catch up on unread messages, and (opt-in) organize chats into folders. Channel posts and bot chats are never read. Runs locally and uses the Telegram API with your own api_id. Not affiliated with Telegram or Anthropic.",
   "author": {
     "name": "Ikromjon Ochilov",
     "url": "https://github.com/Ikromjon1998"

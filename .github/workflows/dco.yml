@@ -6,6 +6,8 @@ permissions:
 jobs:
   sign-off:
     name: Every commit is signed off
+    # The sign-off certifies a person's contribution; Dependabot's version bumps are checked by review instead.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

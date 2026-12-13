@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Set up or check tg-digest, the Telegram reader for Claude — log in to Telegram, choose which chats Claude may read, turn organizing tools on or off, log out. Use when the user wants to connect Telegram, when tg-digest reports it is not logged in, or when they ask what Claude can read.
+description: Set up or check tg-digest, the unofficial Telegram reader for AI assistants — log in to Telegram, choose which chats Claude may read, turn organizing tools on or off, log out. Use when the user wants to connect Telegram, when tg-digest reports it is not logged in, or when they ask what Claude can read.
 ---
 
 # Set up tg-digest
@@ -35,10 +35,10 @@ If tg-digest says it shares nothing until the account owner agrees, or that its 
 
 ## 3. Choose what Claude may read
 
-Names and unread counts of all chats are visible; message text only for allowed chats.
+Names and unread counts of all chats are visible; message text only for allowed chats. Channel posts and bot chats are never read, even if allowed: Telegram requires apps that open them to show its sponsored messages. They still show up by name with unread counts and links, and can be organized.
 
 - Easiest: in Telegram, create a chat folder named **Digest** and put the chats in it. That folder is allowed by default.
-- Or allow chats and folders by name: `allow "Chat name"`, `allow --folder "Work"`, and undo with `disallow`. The user can also ask you, and you call `allow_chats` after they confirm.
+- Or allow chats and folders by name: `allow "Chat name"`, `allow --folder "Work"`, and undo with `disallow`. The user can also ask you, and you call `allow_chats`: tg-digest then asks the user directly. In apps that can't show that question, it returns the terminal command instead.
 - `allow-all on` lets Claude read every chat. Suggest it only if the user asks for it.
 
 ## 4. Organizing tools (off by default)

@@ -25,7 +25,7 @@ Sort each chat into one of three piles:
 
 Call `review_chats` with `chats: [ids…]` (up to 40 at a time) and `samples: 5` to see the newest messages, and decide whether the chat is mostly ads, reposts or spam, or useful.
 
-Recent messages only show for chats Claude may read. If they're hidden, decide from the description and the numbers, or ask the user to allow them, for example by adding **Groups** and **Channels** as chat types to their **Digest** folder in Telegram.
+Recent messages only show for groups Claude may read. Channel posts are never shown: decide channels from the description, the members, the unread backlog, the last activity and Telegram's scam or fake marks. For a hidden group, decide from the same numbers, or ask the user to allow it, for example by adding **Groups** as a chat type to their **Digest** folder in Telegram.
 
 ## 4. Report
 

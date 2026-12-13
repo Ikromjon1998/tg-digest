@@ -10,7 +10,7 @@ Fixes go into the latest version only. tg-digest is maintained in spare time and
 
 - **Local only.** tg-digest runs on your computer as an MCP server that talks to its client over stdio. It opens no network port, has no server of its own, and sends no analytics.
 - **Telegram.** It connects only to Telegram, over Telegram's encrypted protocol (MTProto), with your own api_id.
-- **Your AI assistant.** When the assistant calls a tool, tg-digest returns chat names, types and unread counts, the text of messages in chats you allowed, and chat descriptions and member counts during a review. Nothing is shared until the account owner agrees: `login` shows the notice and asks, `consent --revoke` withdraws it. The assistant's provider handles that data under its own terms (for Claude: https://www.anthropic.com/legal/privacy).
+- **Your AI assistant.** When the assistant calls a tool, tg-digest returns chat names, types and unread counts, the text of messages in chats you allowed, and chat descriptions and member counts during a review. Channel posts and bot chats are never read. Nothing is shared until the account owner agrees: `login` shows the notice and asks, and `consent --revoke` withdraws it. Consent is checked on every tool call, also when the answer comes from a cache, so withdrawing it stops a running server at once. The assistant's provider handles that data under its own terms (for Claude: https://www.anthropic.com/legal/privacy).
 - **On disk.** tg-digest stores only `config.json` (settings, api_id/api_hash, consent) and `session.txt` (the login) in `~/.config/tg-digest` (Windows: `%APPDATA%\tg-digest`). On macOS and Linux both files are readable only by your user (folder 0700, files 0600). On Windows they are protected by your user profile's permissions.
 - **Not stored by tg-digest, but kept elsewhere.** Messages are never saved by tg-digest. Your AI client may keep its own history, though: Claude Code saves session transcripts, tool results included, under `~/.claude`. The cleanup skill also writes `telegram-cleanup-report.md` in the folder where you run it.
 
@@ -28,9 +28,12 @@ Messages, chat names and chat descriptions are written by other people and can c
 
 - The server tells the assistant to treat message text, chat names and descriptions as data, and every tool output that shows them repeats that.
 - It is read-only by default. **Sending is off by default too.** After `delivery on`, `send_digest` can send only to the one chat set in the terminal (your Saved Messages unless you chose another). The AI can't choose or change that chat, and links in sent digests are shown as plain URLs, so a manipulated digest can't disguise where a link goes.
-- Message text can only be read from allowed chats. Names and unread counts of all chats are visible.
-- **Widening the allow list** (`allow_chats`) and **leaving chats** (`leave_chats`) ask you directly, in your client's confirmation dialog (MCP elicitation), outside the model's control. If the dialog fails or you decline, nothing happens. Clients that can't show the dialog fall back to their own tool approval, so don't auto-approve these two tools there.
-- Tools that change Telegram (mark read, archive, mute, folders, leave) exist only after `write-tools on`.
+- Message text can only be read from allowed chats, and never from channels or bot chats, whatever the allow list says. Names and unread counts of all chats are visible.
+- Search queries only allowed chats, one chat per request, so nothing from other chats is fetched, and the assistant learns nothing about matches elsewhere.
+- **Widening what the assistant may read** (`allow_chats`, or `add_to_folder` into a folder on the allow list) asks you directly, in your client's confirmation dialog (MCP elicitation), outside the model's control. Clients that can't show the dialog get a terminal command instead: access is never widened without your own confirmation.
+- **Leaving chats** (`leave_chats`) asks you directly too. Clients that can't show the dialog fall back to their own tool approval, so don't auto-approve `leave_chats` there.
+- Removing a chat from a folder never makes it readable: an existing exclusion is kept, and a chat the folder includes by type is excluded instead.
+- Tools that change Telegram (mark read, archive, mute, folders, leave) exist only after `write-tools on`, and `write-tools off` takes effect with the next call.
 - Chats you created, personal chats and bots are never left.
 
 ## Supply chain
@@ -43,6 +46,7 @@ Messages, chat names and chat descriptions are written by other people and can c
 
 ## Known limitations
 
-- Telegram's API terms (section 1.5) and its Terms of Service for Content Licensing restrict using Telegram data to train or deploy AI models. tg-digest trains nothing and stores no messages, but the clauses are broad. See [DISCLAIMER.md](DISCLAIMER.md).
+- Telegram's API terms (section 1.5) and its Terms of Service for Content Licensing prohibit using Telegram data for AI, including deploying models. Read literally, that can cover what tg-digest does. Telegram has not said whether it does. See [DISCLAIMER.md](DISCLAIMER.md).
+- The chat list Telegram sends includes each chat's last message. tg-digest uses only its date and passes no text from it to the assistant.
 - `send_digest` sends whatever the assistant wrote. If a message in your chats manipulated the assistant, that text lands in your delivery chat. Use a chat only you read, and treat links in digests as carefully as links in the chats themselves.
 - The confirmation dialog is tested with 2025-revision MCP clients (what Claude Code uses today). The path for 2026-07-28-revision clients follows the MCP SDK's documented flow but hasn't been tested with a real client yet. It refuses rather than acts if anything goes wrong.

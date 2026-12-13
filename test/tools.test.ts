@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
-import type { TelegramClient } from "teleproto";
+import bigInt from "big-integer";
+import { Api, type TelegramClient, utils } from "teleproto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONSENT_VERSION, type Config, ConfigStore, consentText, defaultConfig } from "../src/config.js";
 import { TelegramService } from "../src/telegram.js";
 import { createMcpServer } from "../src/tools.js";
-import { FakeClient, NOW } from "./fake-client.js";
+import { FakeClient, NOW, peers } from "./fake-client.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -62,6 +63,9 @@ async function setup(
   };
   return { client, call, fake, store, svc, prompts, era: client.getProtocolEra() };
 }
+
+const accept = () => ({ action: "accept" as const, content: { confirm: true } });
+const peerOf = (entity: any) => (typeof entity === "string" ? entity : utils.getPeerId(entity));
 
 const flood = (seconds: number) =>
   Object.assign(new Error(`A wait of ${seconds} seconds is required`), { className: "FloodWaitError", seconds, errorMessage: `FLOOD_WAIT_${seconds}` });
@@ -139,7 +143,7 @@ describe("reading", () => {
     expect(r.text).toMatch(/8 chats match \(of 8 total\); 3 of them readable/);
     expect(r.text).toMatch(/Indie Devs Hub @indiedevs_hub · group · id -100333 · 3 unread \(1 mention\).*folders: Digest.*✓ readable \(folder "Digest"\)/);
     expect(r.text).toMatch(/Family · group · id -222 · 5 unread.*✗ not readable/);
-    expect(r.text).toMatch(/Tech News @technews · channel .*folders: Channels · muted · ✗ not readable/);
+    expect(r.text).toMatch(/Tech News @technews · channel .*folders: Channels · muted · ✗ not read \(channel\)/);
     expect(r.text).toMatch(/Bank Bot @bankbot · bot .*archived/);
     const filtered = await call("list_chats", { query: "news" });
     expect(filtered.text).toMatch(/^1 chat match/);
@@ -208,13 +212,41 @@ describe("reading", () => {
     expect(fake.calls.find((c) => c.method === "getForumTopicsByID")?.args).toEqual([950]);
   });
 
-  it("shows Telegram's sponsored messages with channel posts", async () => {
-    const { call, fake } = await setup({ config: { allow: { folders: ["Digest"], chats: ["@technews"] } } });
-    const r = await call("get_messages", { chat: "technews", since: "1d" });
-    expect(r.text).toMatch(/#201 \d\d:\d\d Tech News: \[link preview: Release notes\] Telegram ships a new update/);
-    expect(r.text).toMatch(/#202 \d\d:\d\d Tech News \(Editor\): Kotlin 13 released/);
-    expect(r.text).toMatch(/\[Sponsored message, shown by Telegram in this channel\] Learn Go: Courses for developers \(https:\/\/example.com\/go\)/);
-    expect(fake.calls.some((c) => c.method === "messages.ViewSponsoredMessage")).toBe(true);
+  it("never reads channels or bot chats, even when allowed, and asks Telegram for no ads", async () => {
+    const { call, fake } = await setup({ config: { allow_all: true, allow: { folders: ["Digest"], chats: ["@technews", "555"] } } });
+    const ch = await call("get_messages", { chat: "technews", since: "1d" });
+    expect(ch.isError).toBe(true);
+    expect(ch.text).toMatch(/"Tech News" is a channel\. tg-digest doesn't read channel posts or bot chats/);
+    expect(ch.text).toContain("https://t.me/technews");
+    expect((await call("get_messages", { chat: "Bank Bot", since: "7d" })).text).toMatch(/"Bank Bot" is a bot chat\./);
+    const unread = await call("get_unread", { include_archived: true });
+    expect(unread.text).toMatch(/- Tech News: 2 unread · https:\/\/t\.me\/technews/);
+    expect(unread.text).toMatch(/- Crypto Signals VIP: 3000 unread · https:\/\/t\.me\/c\/888\/\d+/);
+    expect(unread.text).not.toContain("Telegram ships a new update");
+    expect(unread.text).not.toContain("## Tech News");
+    expect(fake.calls.some((c) => /Sponsored/.test(c.method))).toBe(false);
+  });
+
+  it("shows a discussion group's copies of channel posts only as a placeholder", async () => {
+    const fake = new FakeClient();
+    const channel = () => new Api.PeerChannel({ channelId: bigInt(444) });
+    fake.messages["-100333"]!.push({
+      className: "Message",
+      id: 120,
+      date: NOW - 1800,
+      peerId: new Api.PeerChannel({ channelId: bigInt(333) }),
+      fromId: channel(),
+      fwdFrom: { className: "MessageFwdHeader", fromId: channel(), date: NOW - 1900 },
+      message: "Channel exclusive: roadmap for next year",
+      text: "Channel exclusive: roadmap for next year",
+    });
+    const { call } = await setup({ client: () => fake });
+    const r = await call("get_messages", { chat: "Indie Devs Hub", since: "1d" });
+    expect(r.text).toMatch(/#120 \d\d:\d\d · \[post from the channel Tech News: not shown, tg-digest doesn't read channel posts\]/);
+    expect(r.text).not.toContain("roadmap for next year");
+    const found = await call("search_messages", { query: "roadmap" });
+    expect(found.text).not.toContain("roadmap for next year");
+    expect(found.text).toMatch(/^No messages found for "roadmap"/);
   });
 
   it("collects unread messages, mentions first, and counts hidden chats", async () => {
@@ -238,6 +270,17 @@ describe("reading", () => {
         throw flood(300);
       },
     });
+    limited.dialogs.push({
+      id: "-999",
+      title: "Book Club",
+      entity: { className: "Chat", id: bigInt(999), title: "Book Club" },
+      inputEntity: new Api.InputPeerChat({ chatId: bigInt(999) }),
+      archived: false,
+      unreadCount: 2,
+      unreadMentionsCount: 0,
+      date: NOW - 5 * 3600,
+      dialog: { readInboxMaxId: 1, notifySettings: { muteUntil: 0 } },
+    });
     const { call } = await setup({ client: () => limited, config: { allow_all: true } });
     const r = await call("get_unread", { include_archived: true });
     expect(r.isError).toBe(false);
@@ -246,23 +289,48 @@ describe("reading", () => {
     expect(r.text).toMatch(/Telegram asked tg-digest to slow down for 300 seconds\. Not read yet: [^\n]+\(id -?\d+\)[^\n]*\. After the wait, read them with get_messages and unread_only/);
   });
 
-  it("searches only readable chats", async () => {
-    const { call } = await setup();
+  it("searches only the chats you may read, one chat at a time, and says nothing about the others", async () => {
+    const fake = new FakeClient();
+    const searched: string[] = [];
+    const original = fake.iterMessages.bind(fake);
+    fake.iterMessages = (entity: any, params: any = {}) => {
+      if (params.search !== undefined) searched.push(entity === undefined ? "whole account" : peerOf(entity));
+      return original(entity, params);
+    };
+    const { call } = await setup({ client: () => fake });
     const r = await call("search_messages", { query: "kotlin" });
+    expect(searched).not.toContain("whole account");
+    expect(new Set(searched)).toEqual(new Set(["111", "-100333", "-100666"]));
     expect(r.text).toContain("## Indie Devs Hub");
     expect(r.text).toContain("## City Jobs Forum");
     expect(r.text).toContain("### Topic: Kotlin jobs");
+    expect(r.text).toMatch(/Searched in 3 of the 3 chats you may read\./);
     expect(r.text).not.toContain("dinner");
     expect(r.text).not.toContain("Kotlin 13 released");
-    expect(r.text).toMatch(/2 further matches were in chats you may not read/);
+    expect(r.text).not.toMatch(/may not read/);
     const one = await call("search_messages", { query: "pr", chat: "Indie Devs Hub" });
     expect(one.text).toContain("#104");
+    expect((await call("search_messages", { query: "kotlin", chat: "Tech News" })).text).toMatch(/"Tech News" is a channel/);
+  });
+
+  it("stops searching at Telegram's first slow down and says which chats are left", async () => {
+    const limited = new FakeClient();
+    limited.iterMessages = () => ({
+      async *[Symbol.asyncIterator]() {
+        throw flood(300);
+      },
+    });
+    const { call } = await setup({ client: () => limited, config: { allow_all: true } });
+    const r = await call("search_messages", { query: "kotlin" });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/^No messages found for "kotlin" in 0 of the 4 chats you may read\./);
+    expect(r.text).toMatch(/Telegram asked tg-digest to slow down for 300 seconds\. Not searched yet: .*Family \(id -222\)/);
   });
 });
 
 describe("allow list", () => {
-  it("allows and disallows chats and folders", async () => {
-    const { call, store } = await setup();
+  it("allows and disallows chats and folders after the person confirms", async () => {
+    const { call, store } = await setup({ elicit: accept });
     const a = await call("allow_chats", { chats: ["Family"], folders: ["Channels"] });
     expect(a.text).toMatch(/Allowed: chat Family \[group, id -222\]; folder "Channels"/);
     const cfg = JSON.parse(readFileSync(store.configPath, "utf8"));
@@ -271,6 +339,21 @@ describe("allow list", () => {
     const d = await call("disallow_chats", { chats: ["Family"], folders: ["Channels"] });
     expect(d.text).toMatch(/Removed: chat "Family"; folder "Channels"/);
     expect((await call("get_messages", { chat: "Family" })).isError).toBe(true);
+  });
+
+  it("sends widening access to the terminal when the app can't ask the person directly", async () => {
+    const { call, store } = await setup();
+    const r = await call("allow_chats", { chats: ["Family"] });
+    expect(r.text).toMatch(/^Nothing was allowed: this app can't show tg-digest's own confirmation, and widening access needs the user's own confirmation\. The user can allow it in a terminal: .*allow -222/);
+    expect(store.load().allow.chats).toEqual([]);
+  });
+
+  it("doesn't allow channels or bot chats", async () => {
+    const { call, store } = await setup({ elicit: accept });
+    const r = await call("allow_chats", { chats: ["Tech News", "Family"] });
+    expect(r.text).toMatch(/^Allowed: chat Family \[group, id -222\]\..*Skipped: Tech News \(channel: never read\)\./);
+    expect(store.load().allow.chats).toEqual(["-222"]);
+    expect((await call("allow_chats", { chats: ["Bank Bot"] })).text).toMatch(/^Nothing to allow\./);
   });
 
   it("rejects unknown folders", async () => {
@@ -283,7 +366,7 @@ describe("allow list", () => {
 
 describe("organizing (write_tools on)", () => {
   it("creates and edits folders", async () => {
-    const { call, fake } = await setup({ config: { write_tools: true } });
+    const { call, fake } = await setup({ config: { write_tools: true }, elicit: accept });
     const created = await call("add_to_folder", { folder: "Work", chats: ["Family", "Alex"] });
     expect(created.text).toBe('Created folder "Work" with: Family, Alex.');
     const update = fake.calls.filter((c) => c.method === "updateDialogFilter").pop()!.args;
@@ -300,6 +383,51 @@ describe("organizing (write_tools on)", () => {
     expect(removed.text).toBe('Removed from folder "Digest": Alex.');
     const after = fake.calls.filter((c) => c.method === "updateDialogFilter").pop()!.args;
     expect(after.filter.includePeers).toHaveLength(3);
+  });
+
+  it("asks before adding chats to a folder Claude may read, and sends it to the terminal without a prompt", async () => {
+    const { call, fake } = await setup({ config: { write_tools: true } });
+    const r = await call("add_to_folder", { folder: "Digest", chats: ["Family"] });
+    expect(r.text).toMatch(/^Nothing was added: "Digest" is a folder Claude may read, so adding "Family" would let Claude read them.*allow -222/);
+    expect(fake.calls.some((c) => c.method === "updateDialogFilter")).toBe(false);
+    expect((await call("add_to_folder", { folder: "Work", chats: ["Family"] })).text).toBe('Created folder "Work" with: Family.');
+    expect((await call("add_to_folder", { folder: "Digest", chats: ["Tech News"] })).text).toBe('Added to folder "Digest": Tech News.');
+  });
+
+  it("adds nothing to a folder Claude may read when the person declines", async () => {
+    const { call, fake, prompts } = await setup({ config: { write_tools: true }, elicit: () => ({ action: "decline" }) });
+    const r = await call("add_to_folder", { folder: "Digest", chats: ["Family"] });
+    expect(prompts[0]).toBe('Add "Family" to "Digest"? Claude may read every chat in that folder.');
+    expect(r.text).toBe("Nothing was added: you chose Decline.");
+    expect(fake.calls.some((c) => c.method === "updateDialogFilter")).toBe(false);
+  });
+
+  it("never makes a chat readable by removing it from a folder", async () => {
+    const fake = new FakeClient();
+    const i = fake.filters.findIndex((f: any) => f.id === 2);
+    fake.filters[i] = new Api.DialogFilter({ id: 2, title: (fake.filters[i] as any).title, groups: true, pinnedPeers: [], includePeers: [peers.alex], excludePeers: [peers.family] });
+    const { call } = await setup({ client: () => fake, config: { write_tools: true } });
+    expect((await call("get_messages", { chat: "Family", since: "1d" })).isError).toBe(true);
+    await call("remove_from_folder", { folder: "Digest", chats: ["Family"] });
+    expect((await call("get_messages", { chat: "Family", since: "1d" })).isError).toBe(true);
+
+    // A group the folder includes by type really leaves it.
+    expect((await call("get_messages", { chat: "Indie Devs Hub", since: "1d" })).isError).toBe(false);
+    expect((await call("remove_from_folder", { folder: "Digest", chats: ["Indie Devs Hub"] })).text).toBe('Removed from folder "Digest": Indie Devs Hub.');
+    const after = fake.calls.filter((c) => c.method === "updateDialogFilter").pop()!.args.filter;
+    expect(after.excludePeers.map(peerOf)).toEqual(["-222", "-100333"]);
+    expect((await call("get_messages", { chat: "Indie Devs Hub", since: "1d" })).isError).toBe(true);
+  });
+
+  it("stops changing Telegram at once when write tools are turned off", async () => {
+    const { call, store, fake } = await setup({ config: { write_tools: true } });
+    store.update((c) => {
+      c.write_tools = false;
+    });
+    const r = await call("mute_chats", { chats: ["Family"], duration: "8h" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/Tools that change Telegram are turned off/);
+    expect(fake.calls.some((c) => c.method === "updateNotifySettings")).toBe(false);
   });
 
   it("mutes, archives and marks read", async () => {
@@ -491,6 +619,28 @@ describe("consent", () => {
     expect(fake.connected).toBe(false);
   });
 
+  it("stops sharing at once when consent is withdrawn, also from the cache and for digests", async () => {
+    const { call, store } = await setup({ config: { delivery: { enabled: true } } });
+    expect((await call("list_chats")).isError).toBe(false);
+    store.update((c) => {
+      c.consent = undefined;
+    });
+    const tries: Array<[string, Record<string, unknown>]> = [
+      ["list_chats", {}],
+      ["list_folders", {}],
+      ["get_messages", { chat: "Indie Devs Hub", since: "1d" }],
+      ["get_unread", {}],
+      ["search_messages", { query: "kotlin" }],
+      ["review_chats", {}],
+      ["send_digest", { text: "Digest" }],
+    ];
+    for (const [tool, args] of tries) {
+      const r = await call(tool, args);
+      expect(r.isError, tool).toBe(true);
+      expect(r.text, tool).toMatch(/shares nothing with the AI assistant until the account owner agrees/);
+    }
+  });
+
   it("asks again when the notice has a newer version", async () => {
     const { call, fake } = await setup({ config: { consent: { version: CONSENT_VERSION - 1, accepted_at: "2026-01-01T00:00:00Z" } } });
     const r = await call("get_unread");
@@ -504,7 +654,10 @@ describe("consent", () => {
     const text = consentText();
     expect(text).toMatch(/"as is"/);
     expect(text).toMatch(/at your own risk/);
-    expect(text).toMatch(/Help Improve Claude/);
+    expect(text).toMatch(/Help Improve\s+Claude/);
+    expect(text).toMatch(/Section 1\.5 of Telegram's API terms/);
+    expect(text).toMatch(/cut off its API access after 10 days/);
+    expect(text).toMatch(/Channel posts and bot chats are never read/);
     expect(text).toContain("https://github.com/Ikromjon1998/tg-digest/blob/main/DISCLAIMER.md");
     expect(text).toContain("https://www.anthropic.com/legal/privacy");
   });
@@ -514,6 +667,12 @@ describe("send_digest", () => {
   const digest =
     "# Telegram, 12 Dec\n\n**Needs you**\n- Lee asks you to review his PR\n\n## Indie Devs Hub\n" +
     "- Meetup on Saturday: [details](https://t.me/indiedevs_hub/100)\n- <script>alert(1)</script> & `npm test`";
+
+  it("doesn't put the delivery chat's name in the tool list", async () => {
+    const { client } = await setup({ consent: false, config: { delivery: { enabled: true, chat: { id: "-100444", title: "Tech News" } } } });
+    const tool = (await client.listTools()).tools.find((t) => t.name === "send_digest")!;
+    expect(tool.description).not.toContain("Tech News");
+  });
 
   it("isn't there unless delivery is on", async () => {
     const { client } = await setup();

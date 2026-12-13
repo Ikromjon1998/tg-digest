@@ -282,14 +282,6 @@ export class FakeClient {
         fullChat: { className: "ChatFull", about: "Family chat", participants: { className: "ChatParticipants", participants: [1, 2, 3, 4] } },
       };
     }
-    if (req.className === "messages.GetSponsoredMessages") {
-      return {
-        className: "messages.SponsoredMessages",
-        messages: [{ className: "SponsoredMessage", randomId: Buffer.from("ad1"), title: "Learn Go", message: "Courses for developers", url: "https://example.com/go", buttonText: "Open" }],
-        chats: [],
-        users: [],
-      };
-    }
     return true;
   }
   sent: Array<{ chat: string; message: string; params: Any }> = [];
