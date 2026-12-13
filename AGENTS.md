@@ -29,6 +29,7 @@ npm run typecheck
 npm test          # builds dist/ and runs every test; no Telegram login needed
 npm run check     # typecheck, tests and `claude plugin validate .`
 npm run smoke     # starts the built server with Node alone (CI runs it on Node 20)
+node scripts/live-check.mjs [word]  # read-only check against your own Telegram account; prints only counts and PASS/FAIL
 ```
 
 After changing `src/`, run `npm run build` and commit `dist/` with the change. CI fails when the bundle doesn't match the source.
