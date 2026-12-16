@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+- Every tool declares all four MCP hints. The read-only tools now also say `destructiveHint: false` and `idempotentHint: true`, because some MCP directories reject tools with a missing hint. Nothing else changes in how the tools work.
+- README: the npm downloads badge is back, now that npm reports downloads for the package.
+
 ## 0.7.0
 
 **After updating, run `npx -y tg-digest consent` once:** the data notice changed (version 3), and the server shares nothing until you accept it.

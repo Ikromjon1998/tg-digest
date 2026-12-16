@@ -178,7 +178,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         include_archived: z.boolean().default(true),
         limit: z.number().int().min(1).max(1000).default(100),
       }),
-      annotations: { title: "List Telegram chats", readOnlyHint: true, openWorldHint: true },
+      annotations: { title: "List Telegram chats", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async (args) =>
       run(async () => {
@@ -225,7 +225,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
       title: "List Telegram folders",
       description: "Lists the user's Telegram chat folders, their rules, the chats in them, and which folders are on the allow list.",
       inputSchema: z.object({}),
-      annotations: { title: "List Telegram folders", readOnlyHint: true, openWorldHint: true },
+      annotations: { title: "List Telegram folders", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async () =>
       run(async () => {
@@ -271,7 +271,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         include_service: z.boolean().default(false).describe('Include service messages such as "joined the group".'),
         max_message_chars: z.number().int().min(100).max(20000).default(1500).describe("Long messages are cut after this many characters."),
       }),
-      annotations: { title: "Read messages from a chat", readOnlyHint: true, openWorldHint: true },
+      annotations: { title: "Read messages from a chat", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async (args) =>
       run(async () => {
@@ -326,7 +326,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         include_archived: z.boolean().default(false),
         max_message_chars: z.number().int().min(100).max(20000).default(1000),
       }),
-      annotations: { title: "Collect unread messages", readOnlyHint: true, openWorldHint: true },
+      annotations: { title: "Collect unread messages", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async (args) =>
       run(async () => {
@@ -472,7 +472,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         until: timeParam("Only messages before this time"),
         limit: z.number().int().min(1).max(200).default(50),
       }),
-      annotations: { title: "Search messages", readOnlyHint: true, openWorldHint: true },
+      annotations: { title: "Search messages", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async (args) =>
       run(async () => {
@@ -538,7 +538,7 @@ export function createMcpServer(svc: TelegramService, store: ConfigStore, limits
         samples: z.number().int().min(0).max(8).default(0).describe("Newest messages to show per readable chat (0 for a quick first pass)."),
         my_activity: z.boolean().default(true).describe("Count the user's own messages in each group (one extra request per group)."),
       }),
-      annotations: { title: "Review groups and channels", readOnlyHint: true, openWorldHint: true },
+      annotations: { title: "Review groups and channels", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async (args) =>
       run(async () => {

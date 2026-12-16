@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "tg-digest",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Unofficial Telegram reader: digests, search and cleanup of the chats you allow, with your own Telegram account. Provided as is; not affiliated with Telegram, Anthropic, OpenAI or Google.",
   "author": {
     "name": "Ikromjon Ochilov",

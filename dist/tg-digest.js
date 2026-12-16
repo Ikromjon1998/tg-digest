@@ -91207,7 +91207,7 @@ function timeZoneNote() {
 }
 
 // src/version.ts
-var VERSION2 = true ? "0.7.0" : "0.0.0-dev";
+var VERSION2 = true ? "0.7.1" : "0.0.0-dev";
 
 // src/telegram.ts
 var UserFacingError = class extends Error {
@@ -92051,7 +92051,7 @@ function createMcpServer(svc, store2, limits = {}) {
         include_archived: external_exports.boolean().default(true),
         limit: external_exports.number().int().min(1).max(1e3).default(100)
       }),
-      annotations: { title: "List Telegram chats", readOnlyHint: true, openWorldHint: true }
+      annotations: { title: "List Telegram chats", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     },
     async (args) => run(async () => {
       const all = await svc.chats(false, FRESH_MS);
@@ -92094,7 +92094,7 @@ function createMcpServer(svc, store2, limits = {}) {
       title: "List Telegram folders",
       description: "Lists the user's Telegram chat folders, their rules, the chats in them, and which folders are on the allow list.",
       inputSchema: external_exports.object({}),
-      annotations: { title: "List Telegram folders", readOnlyHint: true, openWorldHint: true }
+      annotations: { title: "List Telegram folders", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     },
     async () => run(async () => {
       const folders = await svc.folders(true);
@@ -92134,7 +92134,7 @@ function createMcpServer(svc, store2, limits = {}) {
         include_service: external_exports.boolean().default(false).describe('Include service messages such as "joined the group".'),
         max_message_chars: external_exports.number().int().min(100).max(2e4).default(1500).describe("Long messages are cut after this many characters.")
       }),
-      annotations: { title: "Read messages from a chat", readOnlyHint: true, openWorldHint: true }
+      annotations: { title: "Read messages from a chat", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     },
     async (args) => run(async () => {
       const since = args.since ? parseTime(args.since) : void 0;
@@ -92183,7 +92183,7 @@ ${body.text}`;
         include_archived: external_exports.boolean().default(false),
         max_message_chars: external_exports.number().int().min(100).max(2e4).default(1e3)
       }),
-      annotations: { title: "Collect unread messages", readOnlyHint: true, openWorldHint: true }
+      annotations: { title: "Collect unread messages", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     },
     async (args) => run(async () => {
       const chats = await svc.chats(false, FRESH_MS);
@@ -92313,7 +92313,7 @@ ${blocks.join("\n\n")}`.trimEnd();
         until: timeParam("Only messages before this time"),
         limit: external_exports.number().int().min(1).max(200).default(50)
       }),
-      annotations: { title: "Search messages", readOnlyHint: true, openWorldHint: true }
+      annotations: { title: "Search messages", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     },
     async (args) => run(async () => {
       const since = args.since ? parseTime(args.since) : void 0;
@@ -92362,7 +92362,7 @@ ${blocks.join("\n\n")}`.trimEnd();
         samples: external_exports.number().int().min(0).max(8).default(0).describe("Newest messages to show per readable chat (0 for a quick first pass)."),
         my_activity: external_exports.boolean().default(true).describe("Count the user's own messages in each group (one extra request per group).")
       }),
-      annotations: { title: "Review groups and channels", readOnlyHint: true, openWorldHint: true }
+      annotations: { title: "Review groups and channels", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     },
     async (args) => run(async () => {
       const policy = svc.config();
