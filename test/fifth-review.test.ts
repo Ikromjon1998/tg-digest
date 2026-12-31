@@ -962,7 +962,7 @@ describe("a language by the name tg-digest shows for it", () => {
       expect(languageCode("English (Africa)")).toBe("en-002");
       expect(languageCode("English (Latin, Africa)")).toBe("en-Latn-002");
     }
-  });
+  }, 30_000); // walks every numbered area in the runtime's tables: slow on CI runners
 
   it("saves no language on a guess when a word is the code of one language and the name of another", () => {
     // On the runtimes these tests were written on: "Ga" is a language of Ghana (gaa) and, as a code, Irish.
@@ -993,5 +993,5 @@ describe("a language by the name tg-digest shows for it", () => {
     expect(languageCode("RU")).toBe("ru");
     expect(languageCode("Ru")).toBe("ru");
     expect(languageCode("PT_br")).toBe("pt-BR");
-  });
+  }, 30_000);
 });
