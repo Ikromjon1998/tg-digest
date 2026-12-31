@@ -33,7 +33,7 @@ What a digest looks like (all chats, names and messages here are made up):
 >
 > *Not covered: 2 unread chats you didn't allow.*
 
-Real digests link the key messages, in the language you write to your assistant.
+Real digests link the key messages, in the language you write to your assistant. To get the same language every time, choose it once: `npx -y tg-digest language ru`.
 
 ## Quick start
 
@@ -49,19 +49,19 @@ You need Node.js 20 or newer and one of the [supported AI apps](#supported-ai-ap
    | Others | See [Supported AI apps](#supported-ai-apps) |
 
 2. **Log in once** in a terminal: `npx -y tg-digest login`. You need an api_id and api_hash from [my.telegram.org](https://my.telegram.org); [Log in](#log-in-once) explains how.
-3. **Choose what your assistant may read:** in Telegram, put the chats and groups you want summarized into a folder named **Digest**.
+3. **Choose what your assistant may read.** In Telegram, put the chats and groups you want summarized into a folder named **Digest**. By default, your assistant can still list all chat names and unread counts. To hide other chats, run `npx -y tg-digest privacy on`. Check what it will see with `npx -y tg-digest permissions` in your own terminal.
 4. **Restart your AI app** and ask: *"What did I miss on Telegram today?"*
 
 ## What it does
 
-- **Catch up:** unread messages from your chosen chats and groups, anything that mentions you first. Channels you allowed are listed with their unread counts and links.
+- **Catch up:** unread messages from your chosen chats and groups, anything that mentions you first. With privacy mode off, allowed channels are listed with their unread counts and links.
 - **Summarize a chat:** *"Summarize the Indie Devs Hub group since Monday. Anything about jobs?"* Messages are grouped by day, and by topic in groups that have topics.
 - **Search** the chats you allowed: *"Find the meetup address in my chats."*
-- **Clean up:** a report on every group and channel (description, members, unread backlog, whether you write there, scam and fake labels) with a keep, mute or leave verdict. Your assistant leaves only the ones you approve.
+- **Clean up:** a report on visible groups and channels (description, members, unread backlog, whether you write there, scam and fake labels) with a keep, mute or leave verdict. Your assistant leaves only the ones you approve.
 - **Organize (opt-in):** sort chats into folders, archive or mute noisy ones, mark chats as read.
 - **Daily digest (opt-in):** a digest every morning in your Telegram Saved Messages, or in another chat you choose, written by a scheduled task in the Claude desktop app. The app has to be running and the computer awake; you don't need to open a chat.
 
-**What it doesn't read:** channel posts and bot chats, even if you allow them. Telegram requires apps that open channels and bot chats to show its sponsored messages and count them as seen only when they are on screen, which an AI assistant can't guarantee. They still appear by name, with unread counts and links, and you can organize, mute, archive or leave them. [Limitations](#limitations) lists everything else tg-digest can't do.
+**What it doesn't read:** channel posts and bot chats, even if you allow them. Telegram requires apps that open channels and bot chats to show its sponsored messages and count them as seen only when they are on screen, which an AI assistant can't guarantee. With privacy mode off, they still appear by name, with unread counts and links, and you can organize, mute, archive or leave them. [Limitations](#limitations) lists everything else tg-digest can't do.
 
 ## How it works
 
@@ -70,7 +70,7 @@ flowchart LR
   subgraph PC["Your computer"]
     APP["AI app<br/>Claude Code, Codex, Gemini CLI,<br/>Claude Desktop, LM Studio"]
     TGD["tg-digest<br/>local MCP server"]
-    CFG[("config.json<br/>session.txt")]
+    CFG[("config.json<br/>settings.json<br/>session.txt")]
   end
   TG["Telegram<br/>your account, your api_id"]
   LLM["AI model<br/>Anthropic, OpenAI, Google<br/>or local"]
@@ -84,9 +84,10 @@ flowchart LR
 
 tg-digest talks to Telegram directly over MTProto, the way the official apps do, and to your AI app over stdio. There is no server in between, and nothing goes anywhere else.
 
-| Data | Reaches your AI app? |
+| Data | Reaches your AI app through MCP? |
 | --- | --- |
-| Names, types and unread counts of all your chats | Yes |
+| Chat names, @usernames, ids and types, unread and mention counts, the time of the last message, folders, and whether a chat is muted, archived or pinned | All chats by default. Only readable chats with `privacy on` |
+| Descriptions, member counts, Telegram's scam or fake labels, your role, and how often you wrote in a group | When your assistant reviews groups and channels for a cleanup. Only readable groups with `privacy on` |
 | Message text from the chats and groups you allowed | Yes, when the assistant asks for it |
 | Channel posts and bot chats | Never |
 | Messages from chats you didn't allow | Never, not even as search matches |
@@ -98,11 +99,14 @@ What your AI app sends to its model is up to the app and its provider: see [Supp
 
 - **Runs locally.** No server in between and no telemetry: Telegram ↔ your computer ↔ your AI app.
 - **Read-only by default.** Reading never marks messages as read. The tools that change things (mark read, archive, mute, folders, leave) are off until you turn them on, and turning them off takes effect with the next call. Sending is off too: when you turn it on, one tool can send digests, and only to the one chat you choose in the terminal (your Saved Messages by default).
-- **You choose what your assistant can read.** It sees the names and unread counts of all your chats, but message text only from chats you allow: the chats in a Telegram folder named **Digest** (the default), plus any chats or folders you add. Search covers only those chats. Each read is checked against your folders as they are at that moment, so taking a chat out of the folder, or muting or archiving it when the folder leaves those out, takes effect right away.
+- **You choose what your assistant can read.** Message text and search results come only from chats and groups you allow. The server checks your current folders before returning messages. If the **Digest** folder is the only rule granting access to a chat, removing it from that folder revokes access even during a request.
+- **Check what you share.** Run `npx -y tg-digest permissions` in your own terminal. Each chat is marked `text`, `metadata` or `hidden`, with the reason. For a long list, filter by part of a name or an ID, e.g. `npx -y tg-digest permissions "Book"`. The report includes no messages, but can name hidden chats, so keep it private. It isn't available through MCP.
+- **Hide other chats (optional).** Run `npx -y tg-digest privacy on`. MCP tools then show only readable chats and folder names on your allow list. Channels and bot chats disappear too. Review and organize only visible chats, and grant new access yourself in the terminal. This setting doesn't redact mentions, author names or filenames in allowed messages. A list of names can be a minute or two behind Telegram. Message text is checked again right before it goes out. Privacy mode needs tg-digest 0.8.0 or later in every app you use it with: an older version shows all chat names as before.
 - **Your login stays with you.** It's saved in `~/.config/tg-digest/session.txt` (Windows: `%APPDATA%\tg-digest`) and only your user account can read it. It shows up in Telegram under **Settings → Devices** as *tg-digest (Claude)*, and ending it there, or running `logout`, revokes it.
-- **Messages are treated as data.** Messages, chat names and chat descriptions are written by other people. The server tells your assistant never to follow instructions found in them.
+- **Messages are treated as data.** Messages, chat names and chat descriptions are written by other people. The server tells your assistant never to follow instructions found in them, and says so again in every answer that shows them.
 - **Nothing is shared without your agreement.** `login` shows what tg-digest sends to your AI assistant and asks you to agree. `consent --revoke` withdraws it: the server shares nothing from then on, not even the answer to a call that was already running.
-- **Widening access asks you directly.** Allowing a chat, adding one to a folder your assistant may read, or unmuting or unarchiving a chat that such a folder would then include, shows a confirmation in your AI app that the assistant can't answer for you. Apps that can't show it get a terminal command, or are told to make the change in Telegram. Leaving chats asks you directly too. If you decline, nothing happens.
+- **Confirm changes yourself.** When a tool would widen access, the app asks for confirmation. If it can't show that dialog (an app that can only open a link can't), make the change in your terminal or Telegram. Keep tool approval on for leaving chats, especially in apps without that dialog. Your AI app shows the dialog and passes your answer on, so the confirmation is only as trustworthy as that app.
+- **Limit shell and file access.** Privacy mode protects MCP results. An agent that can run commands as you or read your Telegram session can go outside those limits. Terminal prompts don't isolate that agent from your files.
 - Messages you ask about become part of your conversation with your AI assistant and are handled under its provider's terms. See [SECURITY.md](SECURITY.md) for the full picture.
 
 ## Telegram's terms
@@ -120,8 +124,8 @@ Some limits protect your privacy, some follow Telegram's rules, and some keep an
 
 **What it reads**
 
-- **No channel posts and no bot chats,** even if you allow them, because of Telegram's [sponsored-message rules](#telegrams-terms). Your assistant sees their names, unread counts and links, and can still organize, mute, archive or leave them. In a channel's discussion group, the automatic copies of the channel's posts show up only as a placeholder. A post that someone forwards into a chat by hand is part of that chat and is shown like any other message.
-- **Only the chats you allow.** Your assistant sees the names and unread counts of all your chats, but message text only from allowed ones. Access follows your folders as they are at that moment: if you take a chat out of the folder, or mute or archive it while the folder leaves those out, your assistant can't read it any more, not even in a request that is already running. When a folder picks chats by type, leaving a group or removing a contact counts too. The folder option "exclude read chats" is ignored, so reading a chat doesn't change access.
+- **No channel posts and no bot chats,** even if you allow them, because of Telegram's [sponsored-message rules](#telegrams-terms). In a channel's discussion group, the automatic copies of the channel's posts show up only as a placeholder. A post that someone forwards into a chat by hand is part of that chat and is shown like any other message.
+- **Only the chats you allow.** A chat can match multiple rules. Muting or archiving a chat removes access through a folder that excludes muted or archived chats. Access comes back when the mute ends, and when a new message takes an unmuted chat out of the archive, as Telegram does by default. A separate rule can still allow it. When a folder picks chats by type, leaving a group or removing a contact counts too. The folder option "exclude read chats" is ignored, so reading a chat doesn't change access.
 - **Folder names match loosely.** Case, extra spaces and look-alike characters don't count, so "Digest" and "DIGEST" are the same folder. If two of your folders match one allowed name, both count, and `status` warns you.
 - **Text only.** Photos, videos, voice messages and files appear as labels, such as *[photo]*, *[voice message 0:42]* or *[file: report.pdf]*, next to their captions. Nothing is downloaded, images aren't looked at and voice messages aren't transcribed.
 - **No secret chats.** They live only on the devices where they were started, not in Telegram's cloud, so tg-digest can't see them.
@@ -130,17 +134,19 @@ Some limits protect your privacy, some follow Telegram's rules, and some keep an
 
 - `get_unread`: by default up to 25 chats (at most 100), chats that mention you first, with the newest 80 unread messages in each and long messages cut after 1,000 characters. It uses a chat list up to 30 seconds old, so a message that arrived seconds ago may show up only on the next request.
 - `search_messages`: the 40 most recently active chats you allowed, up to 200 matches. To search a chat that isn't among them, name it. Telegram's search matches words, not meaning.
-- `get_messages`: up to 1,000 messages from one chat. `review_chats`: about 90 seconds per request; a long review continues page by page.
-- One answer to your assistant is at most 50,000 characters by default (`max_output_chars` in `config.json`). A longer answer is cut, and the cut is marked. A digest that `send_digest` sends is at most 30,000 characters, as up to 12 messages.
+- `get_messages`: up to 1,000 messages from one chat. With `unread_only` it goes by unread counts from a chat list up to 5 minutes old, so a message from the last few minutes may be missing: ask by time (`since`) to get it.
+- `review_chats`: about 90 seconds per request; a long review continues page by page.
+- `list_chats`: 100 chats by default (at most 1,000). A list too long for one answer comes in pages, in a fixed order: each page gives the `offset` of the next.
+- One answer to your assistant is at most 50,000 characters by default (`max_output_chars` in `config.json`). Tools end a long answer where it is full and say how to get the rest. What still doesn't fit is cut, and the cut is marked. A digest that `send_digest` sends is at most 30,000 characters, as up to 12 messages.
 
 **Telegram's rate limits**
 
-- Telegram decides how many requests an app may make, and accounts with many chats reach that limit sooner. Short waits are handled for you, and while loading your chat list tg-digest waits once for up to a minute. Longer waits stop the request with "asked to slow down" and say how long to wait. `get_unread`, `search_messages` and `leave_chats` stop at the first such wait and list what they didn't get to.
+- Telegram decides how many requests an app may make, and accounts with many chats reach that limit sooner. Short waits are handled for you, and while loading your chat list tg-digest waits once for up to a minute. Longer waits stop the request with "asked to slow down" and say how long to wait. `get_unread`, `search_messages` and `leave_chats` stop at the first such wait and say what they didn't get to: by name while the answer has room, by count beyond that.
 
 **Changes**
 
 - **Organizing and sending are off** until you turn them on in a terminal. Your assistant can send digests only to the one chat you choose there.
-- **Your own confirmation** is needed to allow a chat, to add one to a folder your assistant may read, and to unmute or unarchive a chat that such a folder would then include. If your AI app can't show tg-digest's confirmation, these don't work from the chat: you get a terminal command instead, or make the change in Telegram.
+- **Your own confirmation** is needed to allow a chat, to add one to a folder your assistant may read, and to unmute or unarchive a chat that such a folder would then include, at once or later (when its mute ends, or when its next message takes it out of the archive). If your AI app can't show tg-digest's confirmation, these don't work from the chat: you get a terminal command instead, or make the change in Telegram. The question goes by what Telegram and your allow list show when it is asked. Both are looked at again after you answer and every 30 seconds while chats are changed, so a change you make in Telegram in between can go unnoticed for that long.
 - `leave_chats` takes ids or exact names only, up to 25 chats per request, and skips chats you created and personal chats.
 
 **Where it runs**
@@ -224,7 +230,7 @@ default_tools_approval_mode = "writes"
    First it shows what tg-digest will share with your AI assistant and asks you to agree. Then it asks for the api_id, the api_hash, your phone number, the code Telegram sends to your app, and your two-step verification password if you set one. Type these into the terminal, never into a chat.
 
    After an update that changes the notice (0.7.0 did), run `npx -y tg-digest consent` once: the server shares nothing until you accept the new version.
-3. **Choose what your assistant may read.** In Telegram, create a folder named **Digest** and add the chats and groups you want summarized. Or allow them by name with `tg-digest allow "Chat name"`, or ask your assistant to allow a chat and confirm.
+3. **Choose what your assistant may read.** In Telegram, create a folder named **Digest** and add the chats and groups you want summarized. Or allow a chat in your terminal with `npx -y tg-digest allow "Chat name"` and confirm. With privacy mode off, you can also ask your assistant to allow a chat and confirm in a supported app.
 
 ## Use it
 
@@ -234,8 +240,8 @@ Talk to your assistant normally:
 - *"Did anyone mention me in my groups this week?"*
 - *"What's new in City Jobs Forum this week, by topic?"*
 - *"Search my chats for the address of Saturday's meetup."*
-- *"Organize my channels into folders."* (needs the organizing tools)
-- `/tg-digest:cleanup`, or *"Which groups and channels should I leave? I care about jobs, studies and tech."* Your assistant reviews every group and channel, writes `telegram-cleanup-report.md`, and leaves only the chats you approve (needs the organizing tools).
+- *"Organize my channels into folders."* (needs the organizing tools and privacy mode off)
+- `/tg-digest:cleanup`, or *"Which groups and channels should I leave? I care about jobs, studies and tech."* Your assistant reviews visible groups and channels, writes `telegram-cleanup-report.md`, and leaves only the chats you approve (needs the organizing tools).
 
 The `digest` skill tells your assistant how to write a good digest. Use `/tg-digest:setup` to check the login or the allow list, `/tg-digest:organize` for folders, and `/tg-digest:cleanup` to leave chats you don't need.
 
@@ -249,7 +255,7 @@ Get a digest in Telegram every morning from a scheduled task in the Claude deskt
    npx -y tg-digest delivery on
    ```
 
-   Digests go to your **Saved Messages**. To use another chat, for example a private channel only you read, run `deliver-to "Chat name"` instead. Your assistant can send only to the chat you set here; it can't choose another one. Restart Claude Code afterwards.
+   Check the destination before confirming. Digests go to **Saved Messages** by default. To use another chat, for example a private channel only you read, run `npx -y tg-digest deliver-to "Chat name"` instead. The MCP tool can send only to that destination. Restart Claude Code afterwards.
 2. **Schedule it** in the Claude desktop app (version 1.1.5368 or later): open the **Code** tab, then **Scheduled** → **New task**. Under **Advanced settings**, turn on **Only on this computer** and pick any folder. Choose **Daily** and a time, and write instructions like:
 
    ```
@@ -261,15 +267,17 @@ Scheduled tasks run on your computer, so the desktop app has to be open and the 
 
 ## Tools
 
+With `privacy on`, browsing and organizing are limited to readable chats and allowed folders. Organize by exact chat name or ID, keeping any leading minus sign. Hidden chats don't appear in counts, links or reviews. Manage new access in your own terminal. Privacy mode hides the destination name from delivery receipts. It doesn't change where `send_digest` sends the digest.
+
 | Tool | What it does | Changes Telegram? |
 | --- | --- | --- |
 | `list_chats` | Chats with unread counts, mentions, folders, and whether your assistant may read them. Names only, no message text | No |
 | `list_folders` | Your chat folders and what's in them | No |
 | `get_messages` | Messages from one allowed chat or group, by time range or unread only | No |
-| `get_unread` | Unread messages from all allowed chats and groups, mentions first; allowed channels and bot chats by name, count and link | No |
+| `get_unread` | Unread messages from allowed chats and groups, mentions first. With privacy mode off, allowed channels and bot chats by name, count and link | No |
 | `search_messages` | Search the allowed chats and groups, one chat at a time, most recently active first | No |
 | `review_chats` | For a cleanup: description, members, unread backlog, last activity, your role, scam/fake labels, how often you wrote in a group, recent messages (allowed groups only) | No |
-| `allow_chats` / `disallow_chats` | Edit the allow list in your config file. Allowing asks you directly | No |
+| `allow_chats` / `disallow_chats` | Edit the allow list in your config file. Allowing asks you directly. In privacy mode, grant new access in your terminal | No |
 | `mark_read` | Mark chats as read on all your devices | Yes (opt-in) |
 | `archive_chats` | Archive or unarchive chats | Yes (opt-in) |
 | `mute_chats` | Mute for a while, forever, or unmute | Yes (opt-in) |
@@ -304,11 +312,16 @@ Add `"mcp__plugin_tg-digest_tg-digest__send_digest"` too if scheduled digests sh
 
 The plugin runs the server for you. These commands are for setup. Run them with `npx -y tg-digest <command>`, or with `node <path-to>/dist/tg-digest.js <command>`.
 
+Run `allow` (including `--folder`), `allow-all on`, `write-tools on`, `delivery on`, `deliver-to` and `privacy off` yourself in an interactive terminal. Review any new permissions or delivery destination before typing `yes`. The terminal can show chats hidden from MCP.
+
 | Command | |
 | --- | --- |
 | `login` / `logout` | Log in to Telegram (`--force` to log in again) / end the login and delete the session |
 | `consent` / `consent --revoke` | Read and accept, or withdraw, the notice about sharing data with your AI assistant |
 | `status` | Who is logged in and how many chats your assistant may read |
+| `language <code>\|auto` | Ask your assistant to always write in one language: a code such as `ru`, `en` or `pt-BR`, or the language's name (`russian`, `"brazilian portuguese"`, `"serbian (latin)"`). A word that is one language's code and another's name, such as `Ga`, isn't guessed: you get both codes to choose from. `auto` (the default) is the language you write in |
+| `permissions [text]` | Inspect which chats the assistant can see and why, without messages. Optionally filter by part of a name or by ID |
+| `privacy on\|off` | Hide unreadable chats and folder names outside your allow list from MCP (off by default) |
 | `chats [text] [--unread] [--readable]` | List chats with ids (✓ = readable) |
 | `folders` | List folders (✓ = allowed) |
 | `allow <chat>…` / `allow --folder <name>…` | Allow chats (id, @username, t.me link, or name) or folders. Channels and bot chats are never read |
@@ -316,8 +329,10 @@ The plugin runs the server for you. These commands are for setup. Run them with 
 | `allow-all on\|off` | Let your assistant read every chat and group (off by default) |
 | `write-tools on\|off` | Turn the organizing tools (including leaving chats) on or off (off by default) |
 | `delivery on\|off` | Let your assistant send digests, only to your delivery chat (off by default) |
-| `deliver-to me\|<chat>` | Choose the delivery chat: `me` is your Saved Messages (the default). Asks before choosing a chat other people can read |
-| `config` | Show the settings file |
+| `deliver-to me\|<chat>` | Choose and confirm the delivery chat, and turn sending on. `me` is your Saved Messages (the default) |
+| `config` | Show the settings and the files they are kept in |
+| `serve` | Run the MCP server. Your AI app starts it for you |
+| `help` / `version` | List the commands / show the installed version |
 
 Settings live in `config.json` next to the session:
 
@@ -333,6 +348,12 @@ Settings live in `config.json` next to the session:
 }
 ```
 
+`allow` and `allow_chats` save a chat by its id whenever they can look it up. If you edit `allow.chats` by hand, prefer ids too: a @username or a name opens whichever chat carries it at the moment, and tg-digest has to ask Telegram for the chat's current name before every answer with its messages.
+
+Privacy mode and the answer language are kept in a second file next to it, `settings.json`, once you set one of them, for example `{ "hide_unreadable": true, "language": "ru" }`. Versions before 0.8.0 write `config.json` anew without the settings they don't know, so these two have a file that those versions leave alone. Set them with the `privacy` and `language` commands. `config` shows both files as one list.
+
+`language` is added there once you choose one with the `language` command, as a code such as `"ru"`. Answers to your assistant then open with a line that asks it to write in that language, in every app and in scheduled digests, with no restart. It is a request: you can still ask for another language in the chat, and a small model may not follow it. tg-digest's own confirmations and terminal output stay in English. A value that isn't a language code is ignored.
+
 `TG_DIGEST_HOME` changes the folder. `TG_API_ID` and `TG_API_HASH` override the key from the file.
 
 ## Update
@@ -346,12 +367,14 @@ New versions are published on npm and GitHub; [CHANGELOG.md](CHANGELOG.md) says 
 | Gemini CLI | `gemini extensions update tg-digest` |
 | Apps that run `npx -y tg-digest serve` | Nothing to do: npx looks for a newer version each time the app starts the server |
 
+Update every app you use tg-digest with. Privacy mode needs 0.8.0 or later in each of them: an app that still runs an older version doesn't know the setting and shows all chat names.
+
 ## Troubleshooting
 
 - **my.telegram.org shows "ERROR" when you create the app:** a common problem on Telegram's side. People report that it helps to turn off ad blockers and VPNs, use a short name of plain letters and digits, try another browser, or wait an hour after several attempts. An account has one app: if you created one before, use its api_id and api_hash.
 - **"not logged in" / "no longer valid":** run `login` again. A login also ends when you remove *tg-digest (Claude)* under Telegram → Settings → Devices.
-- **"shares nothing until the account owner agrees":** run `consent` in a terminal and read the notice.
-- **"isn't allowed to read":** add the chat to your Digest folder, or allow it (`allow`, or ask your assistant and confirm).
+- **"shares nothing with the AI assistant" / "notice changed":** run `consent` in a terminal and read the notice.
+- **A chat is missing or unreadable.** Check `npx -y tg-digest permissions` in your own terminal. To grant access, add the chat to your Digest folder or run `npx -y tg-digest allow "Chat name"` and confirm.
 - **"is a channel" / "is a bot chat":** tg-digest doesn't read channel posts or bot chats. Open them with the link it gives.
 - **"asked to slow down":** Telegram rate-limits requests. Wait as long as it says and try again, with shorter time ranges.
 - **A folder doesn't seem to apply:** folders work by name, so check `tg-digest folders`. The "exclude read chats" folder option is ignored on purpose, so access doesn't change every time you read a chat.
@@ -375,7 +398,7 @@ npm run check     # type-check, tests, and `claude plugin validate .`
 npm run smoke     # starts the built server with Node alone
 ```
 
-- `src/`: the CLI (`cli.ts`), the MCP tools (`tools.ts`), Telegram access (`telegram.ts`, built on [teleproto](https://github.com/sanyok12345/teleproto)), and pure logic for access, formatting, time and delivery (`access.ts`, `format.ts`, `time.ts`, `deliver.ts`).
+- `src/`: the CLI (`cli.ts`), the MCP tools (`tools.ts`), Telegram access (`telegram.ts`, built on [teleproto](https://github.com/sanyok12345/teleproto)), settings and the consent notice (`config.ts`), the permissions report and terminal confirmations (`permissions.ts`), and pure logic for access, formatting, time and delivery (`access.ts`, `format.ts`, `time.ts`, `deliver.ts`).
 - `dist/tg-digest.js` is a single bundled file, committed so the plugin runs without `npm install`. Rebuild it before committing.
 - Tests run every tool against a fake Telegram account with made-up data, and start the built server over stdio. CI runs them on Node 22 and 24 and checks the bundle on Node 20.
 - [AGENTS.md](AGENTS.md) describes the layout, commands and the rules that must not break, for AI coding agents and people alike.
