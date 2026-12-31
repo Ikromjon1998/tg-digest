@@ -16,6 +16,8 @@ import {
 } from "./access.js";
 import { CONSENT_VERSION, type Config, ConfigStore, DEFAULT_FOLDER, consentOutdated, consentText, hasConsent } from "./config.js";
 import { checkDeliveryChat } from "./deliver.js";
+import { languageName, languageReadings } from "./language.js";
+import { changePermissions, deliveryTarget, permissionsView, terminalText } from "./permissions.js";
 import {
   CONNECT_TIMEOUT_MS,
   TelegramService,
@@ -42,31 +44,36 @@ Setup
                            --force logs in again even if a login exists
   consent [--revoke]       Read and accept (or withdraw) the notice about sharing data with your AI assistant
   logout                   End this login in Telegram and delete the saved session
-  status                   Who is logged in and which chats Claude may read
+  status                   Who is logged in and which chats your AI assistant may read
+  language <code>|auto     The language your assistant is asked to write in: a code such as ru, en or pt-BR,
+                           or the language's name. auto (the default) is the language you write to it
 
-Choose what Claude may read (names and unread counts are always visible, message text is not)
+Choose what your assistant may read (confirm expanded access in an interactive terminal)
+  permissions [text]       See each chat's visibility and why. Filter by title, @username or signed id
+  privacy on|off           Hide chats the assistant can't read, including names and unread counts (off by default)
   chats [text]             List chats with ids; add --unread or --readable to filter
   folders                  List your Telegram folders
   allow <chat>...          Allow chats: id, @username, t.me link or exact name (channel posts
                            and bot chats are never read)
-  allow --folder <name>... Allow every chat in these Telegram folders (default: "${DEFAULT_FOLDER}")
+  allow --folder <name>... Allow chats and groups in these Telegram folders (default: "${DEFAULT_FOLDER}")
   disallow <chat>...       Remove chats (or --folder <name>...) from the allow list
-  allow-all on|off         Allow every chat and group (off by default)
-  write-tools on|off       Tools that change Telegram: mark read, archive, mute, folders (off by default)
+  allow-all on|off         Allow all chats except channels and bots (off by default)
+  write-tools on|off       Tools that change Telegram: mark read, archive, mute, folders, leave chats
+                           (off by default)
   config                   Show the settings file and allow list
 
 Send digests to Telegram (off by default)
-  delivery on|off          Let Claude send digests, only to the chat you choose here
-  deliver-to me|<chat>     Choose that chat: me = your Saved Messages (the default)
+  delivery on|off          Let your AI assistant send digests, only to the chat you choose here
+  deliver-to me|<chat>     Choose the chat and enable delivery. me = your Saved Messages (the default)
 
-  serve                    Run the MCP server on stdio (Claude starts this itself)
+  serve                    Run the MCP server on stdio (your AI app starts this itself)
   help | version
 
 Settings and login are stored in ${store.dir}`;
 }
 
 function ask(question: string, hidden = false): Promise<string> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
     if (hidden) {
       let promptShown = false;
@@ -77,7 +84,10 @@ function ask(question: string, hidden = false): Promise<string> {
         }
       };
     }
+    const closed = () => reject(new UserFacingError("Input closed before confirmation."));
+    rl.once("close", closed);
     rl.question(question, (answer) => {
+      rl.off("close", closed);
       rl.close();
       if (hidden) process.stdout.write("\n");
       resolve(answer.trim());
@@ -85,8 +95,10 @@ function ask(question: string, hidden = false): Promise<string> {
   });
 }
 
+const terminal = { interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY), ask };
+
 function requireTty(what: string): void {
-  if (!process.stdin.isTTY) {
+  if (!terminal.interactive) {
     throw new UserFacingError(`${what} needs an interactive terminal. Open a terminal and run: ${cliCommand(what)}`);
   }
 }
@@ -108,7 +120,7 @@ async function consent(args: string[]): Promise<void> {
     store.update((c) => {
       c.consent = undefined;
     });
-    console.log("Withdrawn. tg-digest now shares nothing with your AI assistant. Restart Claude or reconnect tg-digest (/mcp) to apply.");
+    console.log("Withdrawn. tg-digest stops sharing with your AI assistant immediately.");
     console.log(`To also end the Telegram login, run: ${cliCommand("logout")}`);
     return;
   }
@@ -134,7 +146,7 @@ async function login(force: boolean): Promise<void> {
     const svc = new TelegramService(store, undefined, { requireConsent: false });
     try {
       const me = await svc.me();
-      console.log(`Already logged in as ${me.firstName ?? ""} ${me.lastName ?? ""}`.trim() + (me.username ? ` (@${me.username})` : "") + ".");
+      console.log(terminalText(`Already logged in as ${me.firstName ?? ""} ${me.lastName ?? ""}`.trim() + (me.username ? ` (@${me.username})` : "") + "."));
       console.log(`To switch accounts run: ${cliCommand("logout")}, then log in again.`);
       return;
     } catch {
@@ -170,12 +182,12 @@ Get them once at https://my.telegram.org → "API development tools" → create 
     await client.start({
       phoneNumber: () => ask("Phone number, international format (e.g. +49 151 23456789): "),
       phoneCode: (viaApp) => ask(viaApp ? "Login code (sent to your Telegram app): " : "Login code (sent by SMS): "),
-      password: (hint) => ask(`Two-step verification password${hint ? ` (hint: ${hint})` : ""}: `, true),
+      password: (hint) => ask(`Two-step verification password${hint ? ` (hint: ${terminalText(hint)})` : ""}: `, true),
       emailAddress: () => ask("Telegram asks for a login email address: "),
-      emailVerification: (opts) => ask(`Code sent to ${opts.emailPattern ?? "your email"}: `),
+      emailVerification: (opts) => ask(`Code sent to ${terminalText(opts.emailPattern ?? "your email")}: `),
       onError: async (err) => {
         errors++;
-        console.error(`  ${friendlyError(err)}`);
+        console.error(`  ${terminalText(friendlyError(err))}`);
         return errors >= 5;
       },
     });
@@ -183,14 +195,14 @@ Get them once at https://my.telegram.org → "API development tools" → create 
     if (typeof session !== "string" || !session) throw new UserFacingError("Login did not complete.");
     store.saveSession(session);
     const me = await client.getMe();
-    console.log(`\nLogged in as ${[me.firstName, me.lastName].filter(Boolean).join(" ")}${me.username ? ` (@${me.username})` : ""}.`);
+    console.log(`\nLogged in as ${terminalText([me.firstName, me.lastName].filter(Boolean).join(" "))}${me.username ? ` (@${terminalText(me.username)})` : ""}.`);
     console.log(`Saved in ${store.sessionPath} (only your user can read it).`);
     console.log(`In Telegram this login appears under Settings → Devices as "tg-digest (Claude)"; ending it there logs tg-digest out.
 
-Next, choose what Claude may read. Either:
-  • in Telegram, create a folder named "${cfg.allow.folders[0] ?? DEFAULT_FOLDER}" and add the chats, groups and channels you want summarized, or
-  • run ${cliCommand('allow "Chat name"')}  (see ${cliCommand("chats")} for names and ids), or
-  • just ask Claude to allow a chat.`);
+Next, choose what your AI assistant may read. Either:
+  • in Telegram, create a folder named "${terminalText(cfg.allow.folders[0] ?? DEFAULT_FOLDER)}" and add the chats and groups you want summarized, or
+  • run ${cliCommand('allow "Chat name"')} (see ${cliCommand("chats")} for names and ids).
+Check the result with ${cliCommand("permissions")}.`);
   } finally {
     await withTimeout(client.destroy(), 5_000, "close").catch(() => undefined);
   }
@@ -239,29 +251,32 @@ async function status(svc: TelegramService): Promise<void> {
     return;
   }
   const me = await svc.me();
-  console.log(`Login:    ${[me.firstName, me.lastName].filter(Boolean).join(" ")}${me.username ? ` (@${me.username})` : ""}`);
+  console.log(terminalText(`Login:    ${[me.firstName, me.lastName].filter(Boolean).join(" ")}${me.username ? ` (@${me.username})` : ""}`));
   const chats = await svc.chats(true);
   const folders = await svc.folders(true);
   const readable = chats.filter((c) => checkAccess(c, cfg, folders).allowed);
-  console.log(`Chats:    ${chats.length} total, ${readable.length} readable by Claude`);
-  console.log(`Allowed:  ${cfg.allow_all ? "ALL chats (allow_all is on)" : describeAllowList(cfg.allow)}`);
+  console.log(`Chats:    ${chats.length} total, ${hasConsent(cfg) ? readable.length : 0} readable by the assistant`);
+  console.log(`Privacy:  ${cfg.hide_unreadable ? "on (hide unreadable chats)" : "off (show metadata for unreadable chats)"}`);
+  console.log(`Allowed:  ${cfg.allow_all ? "all except channels and bots" : terminalText(describeAllowList(cfg.allow))}`);
   const missing = cfg.allow.folders.filter((f) => !folders.some((x) => nameKey(x.title) === nameKey(f)));
   if (missing.length) {
-    console.log(`          Folder${missing.length > 1 ? "s" : ""} not found in Telegram: ${missing.map((m) => `"${m}"`).join(", ")}`);
+    console.log(`          Folder${missing.length > 1 ? "s" : ""} not found in Telegram: ${missing.map((m) => `"${terminalText(m)}"`).join(", ")}`);
   }
   // Names are compared ignoring case, spacing and look-alike characters, so say when that matches several folders.
   const doubled = cfg.allow.folders.filter((f) => folders.filter((x) => nameKey(x.title) === nameKey(f)).length > 1);
   if (doubled.length) {
-    console.log(`          More than one Telegram folder matches ${doubled.map((m) => `"${m}"`).join(", ")}; Claude may read the chats in each of them.`);
+    console.log(`          More than one Telegram folder matches ${doubled.map((m) => `"${terminalText(m)}"`).join(", ")}. The rule covers all of them.`);
   }
   console.log(`Writes:   ${cfg.write_tools ? "on (mark read, archive, mute, folders, leave chats)" : "off"}`);
   console.log(`Delivery: ${cfg.delivery.enabled ? `on, digests go to ${deliveryTarget(cfg)}` : "off"}`);
+  console.log(`Language: ${cfg.language ? `${languageName(cfg.language)} (${cfg.language})` : "auto (the language you write to your assistant)"}`);
   const consentState = hasConsent(cfg)
     ? `given on ${cfg.consent!.accepted_at.slice(0, 10)}`
     : consentOutdated(cfg)
-      ? `the notice changed since you agreed, so Claude can't read anything until you accept it again. Run: ${cliCommand("consent")}`
-      : `not given, so Claude can't read anything yet. Run: ${cliCommand("consent")}`;
-  console.log(`Consent:  ${consentState}`);
+      ? `the notice changed since you agreed, so your AI assistant can't read anything until you accept it again. Run: ${cliCommand("consent")}`
+      : `not given, so your AI assistant can't read anything yet. Run: ${cliCommand("consent")}`;
+  console.log(`Consent:  ${terminalText(consentState)}`);
+  console.log(`See the rules for each chat with: ${cliCommand("permissions")}`);
 }
 
 function describeAllowList(allow: { folders: string[]; chats: string[] }): string {
@@ -286,13 +301,13 @@ async function listChats(svc: TelegramService, args: string[]): Promise<void> {
     if (readableOnly && !access.allowed) continue;
     const inFolders = foldersOf(c, folders);
     console.log(
-      `${access.allowed ? "✓" : " "} ${c.id.padEnd(15)} ${c.kind.padEnd(10)} ${String(c.unreadCount || "").padStart(5)}  ${c.title}${
+      terminalText(`${access.allowed ? "✓" : " "} ${c.id.padEnd(15)} ${c.kind.padEnd(10)} ${String(c.unreadCount || "").padStart(5)}  ${c.title}${
         c.usernames[0] ? ` @${c.usernames[0]}` : ""
-      }${inFolders.length ? `  [${inFolders.join(", ")}]` : ""}`,
+      }${inFolders.length ? `  [${inFolders.join(", ")}]` : ""}`),
     );
     shown++;
   }
-  console.log(`\n${shown} chat${shown === 1 ? "" : "s"}. ✓ = Claude may read messages. Columns: id, type, unread, name [folders].`);
+  console.log(`\n${shown} chat${shown === 1 ? "" : "s"}. ✓ = reading permitted by the rules, subject to consent. Columns: id, type, unread, name [folders].`);
 }
 
 async function listFolders(svc: TelegramService): Promise<void> {
@@ -303,7 +318,7 @@ async function listFolders(svc: TelegramService): Promise<void> {
   for (const f of folders) {
     const n = chats.filter((c) => foldersOf(c, [f]).length).length;
     const allowed = cfg.allow.folders.some((x) => nameKey(x) === nameKey(f.title));
-    console.log(`${allowed ? "✓" : " "} ${f.title}  (${n} chat${n === 1 ? "" : "s"}${f.shared ? ", shared" : ""})`);
+    console.log(`${allowed ? "✓" : " "} ${terminalText(f.title)}  (${n} chat${n === 1 ? "" : "s"}${f.shared ? ", shared" : ""})`);
   }
   console.log(`\n✓ = on the allow list. Allow a folder with: ${cliCommand('allow --folder "Name"')}`);
 }
@@ -313,14 +328,14 @@ async function allow(svc: TelegramService, args: string[], add: boolean): Promis
   const refs = (folderMode ? args.slice(1) : args).map((a) => a.trim()).filter(Boolean);
   if (!refs.length) throw new UserFacingError(`Name at least one ${folderMode ? "folder" : "chat"}.`);
   if (folderMode) {
-    store.update((c) => {
+    await changePermissions(store, terminal, (c) => {
       for (const name of refs) {
         const has = c.allow.folders.some((x) => nameKey(x) === nameKey(name));
         if (add && !has) c.allow.folders.push(name);
         if (!add) c.allow.folders = c.allow.folders.filter((x) => nameKey(x) !== nameKey(name));
       }
     });
-    console.log(`${add ? "Allowed" : "Removed"} folder${refs.length > 1 ? "s" : ""}: ${refs.map((r) => `"${r}"`).join(", ")}`);
+    console.log(`${add ? "Allowed" : "Removed"} folder${refs.length > 1 ? "s" : ""}: ${refs.map((r) => `"${terminalText(r)}"`).join(", ")}`);
     return;
   }
   let chats: ChatInfo[] = [];
@@ -328,30 +343,30 @@ async function allow(svc: TelegramService, args: string[], add: boolean): Promis
     chats = await svc.chats(true);
   } catch (err) {
     if (add && !refs.every((r) => idsFromRef(r).length || usernameFromRef(r))) throw err;
-    console.log(add ? "(Not logged in, so names can't be checked; saving the ids/usernames as given.)" : "(Not logged in; removing entries that match exactly.)");
+    console.log(add ? "(The chat list is unavailable. Check these ids or usernames carefully.)" : "(The chat list is unavailable. Removing exact matches.)");
   }
   if (add) {
-    const entries: Array<{ entry: string; label: string }> = [];
+    const entries = new Map<string, string>();
     for (const ref of refs) {
       if (!chats.length) {
-        entries.push({ entry: ref, label: ref });
+        entries.set(ref, ref);
         continue;
       }
       const res = resolveChat(chats, ref);
       if ("error" in res) {
-        const list = res.candidates.map((c) => `  - ${describeChat(c)}`).join("\n");
-        throw new UserFacingError(list ? `${res.error}\n${list}` : res.error);
+        const list = res.candidates.map((c) => `  - ${terminalText(describeChat(c))}`).join("\n");
+        throw new UserFacingError(list ? `${terminalText(res.error)}\n${list}` : terminalText(res.error));
       }
       if (contentBlocked(res.chat)) {
-        console.log(`Skipped ${describeChat(res.chat)}: ${BLOCKED_REASON}`);
+        console.log(`Skipped ${terminalText(describeChat(res.chat))}: ${BLOCKED_REASON}`);
         continue;
       }
-      entries.push({ entry: res.chat.id, label: describeChat(res.chat) });
+      entries.set(res.chat.id, describeChat(res.chat));
     }
-    store.update((c) => {
-      for (const { entry } of entries) if (!c.allow.chats.includes(entry)) c.allow.chats.push(entry);
-    });
-    for (const { label } of entries) console.log(`Allowed: ${label}`);
+    await changePermissions(store, terminal, (c) => {
+      for (const entry of entries.keys()) if (!c.allow.chats.includes(entry)) c.allow.chats.push(entry);
+    }, { chatLabels: entries });
+    for (const label of entries.values()) console.log(`Allowed: ${terminalText(label)}`);
     return;
   }
   store.update((c) => {
@@ -361,68 +376,103 @@ async function allow(svc: TelegramService, args: string[], add: boolean): Promis
       c.allow.chats = c.allow.chats.filter(
         (entry) => nameKey(entry) !== nameKey(ref) && !(target && allowEntryMatches(target, entry)),
       );
-      console.log(before === c.allow.chats.length ? `Not on the list: ${ref}` : `Removed: ${target ? describeChat(target) : ref}`);
+      console.log(terminalText(before === c.allow.chats.length ? `Not on the list: ${ref}` : `Removed: ${target ? describeChat(target) : ref}`));
     }
   });
 }
 
-function toggle(key: "allow_all" | "write_tools", value: string | undefined): void {
+async function toggle(key: "allow_all" | "write_tools" | "hide_unreadable", value: string | undefined): Promise<void> {
   if (value !== "on" && value !== "off") throw new UserFacingError(`Use "on" or "off".`);
-  store.update((c) => {
+  await changePermissions(store, terminal, (c) => {
     c[key] = value === "on";
   });
-  const label = key === "allow_all" ? "Reading every chat" : "Tools that change Telegram";
-  console.log(`${label}: ${value}. Restart Claude (or reconnect the tg-digest MCP server) for this to take effect.`);
+  const label = { allow_all: "Reading all chats except channels and bots", write_tools: "Tools that change Telegram", hide_unreadable: "Hide unreadable chats" };
+  console.log(`${label[key]}: ${value}.`);
+  if (key === "write_tools" && value === "on") console.log(RESTART);
+  // An app that runs an older tg-digest reads the same settings and has never heard of this one.
+  if (key === "hide_unreadable" && value === "on") {
+    console.log("This works in apps that run tg-digest 0.8.0 or later. An app that still runs an older version shows chat names as before: update tg-digest in every app you use it with.");
+  }
 }
 
-const RESTART = "Restart Claude (or reconnect the tg-digest MCP server) for this to take effect.";
+const RESTART = "Restart your AI app (or reconnect the tg-digest MCP server) for this to take effect.";
 
-const deliveryTarget = (cfg: Config) => (cfg.delivery.chat ? `"${cfg.delivery.chat.title}"` : "your Saved Messages");
-
-function delivery(value: string | undefined): void {
+async function delivery(value: string | undefined): Promise<void> {
   if (value !== "on" && value !== "off") throw new UserFacingError(`Use "on" or "off".`);
-  const cfg = store.update((c) => {
+  const cfg = await changePermissions(store, terminal, (c) => {
     c.delivery.enabled = value === "on";
   });
   console.log(
     value === "on"
-      ? `Sending digests: on. Claude can send digests only to ${deliveryTarget(cfg)}. Choose another chat with: ${cliCommand("deliver-to <chat>")}`
+      ? `Sending digests: on. Your AI assistant can send digests only to ${deliveryTarget(cfg)}. Choose another chat with: ${cliCommand("deliver-to <chat>")}`
       : "Sending digests: off.",
   );
-  console.log(RESTART);
+  if (cfg.delivery.enabled) console.log(RESTART);
 }
 
 async function deliverTo(svc: TelegramService, args: string[]): Promise<void> {
   const ref = args.join(" ").trim();
   if (!ref) throw new UserFacingError(`Name a chat (id, @username, t.me link or name), or "me" for your Saved Messages.`);
-  let target: { id: string; title: string } | undefined;
+  let target: Config["delivery"]["chat"];
+  let deliveryWarning: string | undefined;
   if (!/^(me|self|saved( messages)?)$/i.test(ref)) {
-    const chat = await svc.resolveAny(ref);
+    const chat = await svc.resolveAny(ref).catch((err) => {
+      throw new UserFacingError(terminalText(friendlyError(err)));
+    });
     const check = checkDeliveryChat(chat);
-    if ("error" in check) throw new UserFacingError(`Digests can't go to "${chat.title}": ${check.error}`);
-    if (check.warning) {
-      requireTty(`deliver-to ${ref}`);
-      console.log(check.warning);
-      const answer = (await ask('Send digests there? Type "yes" to confirm: ')).toLowerCase();
-      if (answer !== "yes" && answer !== "y") {
-        console.log("Nothing changed.");
-        return;
-      }
-    }
+    if ("error" in check) throw new UserFacingError(`Digests can't go to "${terminalText(chat.title)}": ${check.error}`);
+    deliveryWarning = check.warning;
     if (chat.kind !== "self") target = { id: chat.id, title: chat.title };
   }
-  const cfg = store.update((c) => {
+  const cfg = await changePermissions(store, terminal, (c) => {
     c.delivery = target ? { enabled: true, chat: target } : { enabled: true };
-  });
+  }, { deliveryWarning });
   console.log(`Digests go to ${deliveryTarget(cfg)}. Sending digests: on.`);
   console.log(RESTART);
+}
+
+/** Shows or sets the language the assistant is asked to write in. Only a code is saved, never what was typed. */
+function language(args: string[]): void {
+  const typed = args.join(" ").trim();
+  const auto = typed.toLowerCase() === "auto";
+  const found = typed && !auto ? languageReadings(typed) : [];
+  // A word that is the code of one language and the name of another: the person chooses, by code.
+  if (found.length > 1) {
+    throw new UserFacingError(
+      `"${terminalText(typed)}" can mean ${found.map((c) => `${languageName(c)} (${c})`).join(" or ")}. Nothing was changed. ` +
+        `Choose one by its code: ${found.map((c) => cliCommand(`language ${c}`)).join(" or ")}`,
+    );
+  }
+  const code = found[0];
+  if (typed && !auto && !code) {
+    throw new UserFacingError(
+      `"${terminalText(typed)}" isn't a language tg-digest knows. Use a code such as ru, en, de, uz or pt-BR, or the language's name in English or in the language itself. ` +
+        `For the language you write in, use: ${cliCommand("language auto")}`,
+    );
+  }
+  if (typed) {
+    store.update((c) => {
+      if (code) c.language = code;
+      else delete c.language;
+    });
+  }
+  const saved = typed ? code : store.loadStored().language;
+  console.log(
+    saved
+      ? `Language: ${languageName(saved)} (${saved}). Your assistant is asked to write to you in ${languageName(saved)}, whatever language you write in, starting with its next request. Back to the default: ${cliCommand("language auto")}`
+      : `Language: auto. Your assistant writes in the language you write to it. To choose one: ${cliCommand("language <code>")}, with a code such as ru, en, de, uz or pt-BR.`,
+  );
 }
 
 function showConfig(): void {
   const stored = store.loadStored();
   const safe = { ...stored, api_hash: stored.api_hash ? `${stored.api_hash.slice(0, 4)}…` : undefined };
-  console.log(`Settings file: ${store.configPath}\nLogin file:    ${store.sessionPath}${store.loadSession() ? "" : " (none)"}\n`);
-  console.log(JSON.stringify(safe, null, 2));
+  // Two files hold the settings, shown here as one list: see ConfigStore.
+  console.log(
+    `Settings file: ${store.configPath}\n               ${store.settingsPath} (privacy mode and the language)\nLogin file:    ${store.sessionPath}${store.loadSession() ? "" : " (none)"}\n`,
+  );
+  // Saved names (the delivery chat, folders) come from Telegram. Escaped line by line, so the layout stays.
+  console.log(JSON.stringify(safe, null, 2).split("\n").map(terminalText).join("\n"));
 }
 
 async function serve(): Promise<void> {
@@ -489,6 +539,12 @@ export async function main(argv: string[]): Promise<number> {
       case "status":
         await status(svc);
         break;
+      case "permissions": {
+        const chats = await svc.chats(true);
+        const folders = await svc.folders(true);
+        console.log(permissionsView(store.load(), chats, folders, args.join(" ")));
+        break;
+      }
       case "chats":
         await listChats(svc, args);
         break;
@@ -502,16 +558,22 @@ export async function main(argv: string[]): Promise<number> {
         await allow(svc, args, false);
         break;
       case "allow-all":
-        toggle("allow_all", args[0]);
+        await toggle("allow_all", args[0]);
         break;
       case "write-tools":
-        toggle("write_tools", args[0]);
+        await toggle("write_tools", args[0]);
+        break;
+      case "privacy":
+        await toggle("hide_unreadable", args[0]);
         break;
       case "delivery":
-        delivery(args[0]);
+        await delivery(args[0]);
         break;
       case "deliver-to":
         await deliverTo(svc, args);
+        break;
+      case "language":
+        language(args);
         break;
       case "config":
         showConfig();

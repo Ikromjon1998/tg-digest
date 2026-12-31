@@ -1,13 +1,17 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { languageTag } from "./language.js";
 
-/** Settings stored in config.json. Everything except the API credentials is safe to edit by hand. */
+/**
+ * The settings, as one object. On disk they are in two files: config.json, and settings.json for the ones that
+ * versions before 0.8.0 don't know (LATER). Everything except the API credentials is safe to edit by hand.
+ */
 export interface Config {
   /** From https://my.telegram.org → API development tools. */
   api_id?: number;
   api_hash?: string;
-  /** Which chats Claude may read. Listing chat names is always allowed; reading messages is not. */
+  /** Which chats the assistant may read. */
   allow: {
     /** Telegram chat folders (by name). Every chat in these folders is readable. */
     folders: string[];
@@ -16,10 +20,17 @@ export interface Config {
   };
   /** Let Claude read every chat. Off by default. */
   allow_all: boolean;
+  /** Limit the MCP directory, reviews and organizing tools to readable chats. */
+  hide_unreadable: boolean;
   /** Register the tools that change things (mark read, archive, mute, folders). Off by default. */
   write_tools: boolean;
   /** Upper bound for the text one tool call returns. */
   max_output_chars: number;
+  /**
+   * The language the assistant is asked to write in, as a code such as "ru" or "pt-BR". Chosen in the terminal.
+   * Absent: the assistant writes in the language the user writes in.
+   */
+  language?: string;
   /**
    * Sending digests to Telegram (the send_digest tool). Off by default. The chat is chosen here, in the
    * terminal, and never by the AI.
@@ -98,13 +109,22 @@ export function defaultConfig(): Config {
   return {
     allow: { folders: [DEFAULT_FOLDER], chats: [] },
     allow_all: false,
+    hide_unreadable: false,
     write_tools: false,
     max_output_chars: 50_000,
     delivery: { enabled: false },
   };
 }
 
-/** Where config.json and session.txt live. */
+/**
+ * The settings that versions before 0.8.0 don't know. Such a version writes config.json anew from the settings it
+ * does know whenever it saves one, so these would be gone from there: privacy would be off without a word as soon as
+ * an app that still runs an older tg-digest allowed a chat. They are kept in a file of their own, settings.json,
+ * which those versions never touch. A setting added later belongs there too.
+ */
+const LATER = ["hide_unreadable", "language"] as const;
+
+/** Where config.json, settings.json and session.txt live. */
 export function configDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   if (env.TG_DIGEST_HOME) return env.TG_DIGEST_HOME;
   if (platform === "win32") return join(env.APPDATA || join(homedir(), "AppData", "Roaming"), "tg-digest");
@@ -127,9 +147,11 @@ function normalize(raw: unknown): Config {
       chats: strings(allow.chats, base.allow.chats),
     },
     allow_all: r.allow_all === true,
+    hide_unreadable: r.hide_unreadable === true,
     write_tools: r.write_tools === true,
     max_output_chars:
       typeof r.max_output_chars === "number" && r.max_output_chars >= 2_000 ? Math.floor(r.max_output_chars) : base.max_output_chars,
+    language: languageTag(r.language),
     delivery: normalizeDelivery(r.delivery),
     consent: normalizeConsent(r.consent),
   };
@@ -152,43 +174,95 @@ function normalizeConsent(v: unknown): Config["consent"] {
   return { version: c.version, accepted_at: c.accepted_at };
 }
 
-/** Reads and writes config.json and session.txt, keeping both private to the current user. */
+/** Reads and writes config.json, settings.json and session.txt, keeping them private to the current user. */
 export class ConfigStore {
   readonly dir: string;
   readonly configPath: string;
+  /** See LATER. */
+  readonly settingsPath: string;
   readonly sessionPath: string;
+
+  /** The privacy switch as the last load() found it, and how many times a load() found it changed. */
+  private privacySeen?: boolean;
+  private privacyTurns = 0;
 
   constructor(private readonly env: NodeJS.ProcessEnv = process.env) {
     this.dir = configDir(env);
     this.configPath = join(this.dir, "config.json");
+    this.settingsPath = join(this.dir, "settings.json");
     this.sessionPath = join(this.dir, "session.txt");
   }
 
   /** Config with TG_API_ID / TG_API_HASH environment overrides applied. */
   load(): Config {
-    let cfg = defaultConfig();
-    if (existsSync(this.configPath)) {
-      try {
-        cfg = normalize(JSON.parse(readFileSync(this.configPath, "utf8")));
-      } catch (err) {
-        throw new Error(`Could not read ${this.configPath}: ${(err as Error).message}. Fix or delete the file.`);
-      }
-    }
+    const cfg = this.loadStored();
     const envId = this.env.TG_API_ID ? Number.parseInt(this.env.TG_API_ID, 10) : undefined;
     if (envId && Number.isFinite(envId)) cfg.api_id = envId;
     if (this.env.TG_API_HASH) cfg.api_hash = this.env.TG_API_HASH.trim();
+    if (this.privacySeen !== undefined && this.privacySeen !== cfg.hide_unreadable) this.privacyTurns++;
+    this.privacySeen = cfg.hide_unreadable;
     return cfg;
   }
 
-  /** Config exactly as stored on disk (no environment overrides), for editing. */
-  loadStored(): Config {
-    if (!existsSync(this.configPath)) return defaultConfig();
-    return normalize(JSON.parse(readFileSync(this.configPath, "utf8")));
+  /**
+   * How many times this process read the privacy switch and found it changed since its read before. A tool call
+   * compares this at its start and at its end: the owner can switch privacy off and on again while a call runs,
+   * and the call may have read its rules in between. The switch alone looks the same at both ends then.
+   */
+  get privacyChanges(): number {
+    return this.privacyTurns;
   }
 
+  /**
+   * Config exactly as stored on disk (no environment overrides), for editing.
+   *
+   * Both files count. Privacy is on when either says so: a file that can't say it any more (an older version wrote
+   * config.json anew) never switches it off, and neither does a line someone added to config.json by hand, where
+   * the setting used to be. The language is the one in settings.json, or else the one in config.json. A save moves
+   * both to settings.json.
+   */
+  loadStored(): Config {
+    const main = this.parse(this.configPath);
+    const cfg = main === undefined ? defaultConfig() : normalize(main);
+    const later = this.later();
+    if (later.hide_unreadable === true) cfg.hide_unreadable = true;
+    cfg.language = languageTag(later.language) ?? cfg.language;
+    return cfg;
+  }
+
+  /**
+   * settings.json first: if the second file is never written (a crash, a full disk), privacy is as it was asked for
+   * or still on, never off by accident. What a later version keeps in settings.json stays there.
+   */
   save(cfg: Config): void {
     this.ensureDir();
-    writePrivate(this.configPath, JSON.stringify(cfg, null, 2) + "\n");
+    const main: Record<string, unknown> = { ...cfg };
+    const later: Record<string, unknown> = this.later();
+    for (const key of LATER) {
+      later[key] = cfg[key];
+      delete main[key];
+    }
+    // No second file for someone who uses neither setting.
+    if (existsSync(this.settingsPath) || cfg.hide_unreadable || cfg.language) writePrivate(this.settingsPath, JSON.stringify(later, null, 2) + "\n");
+    writePrivate(this.configPath, JSON.stringify(main, null, 2) + "\n");
+  }
+
+  /** What a file holds, or undefined when there is none. A file that can't be read is an error: it is never taken for an empty one. */
+  private parse(path: string): unknown {
+    if (!existsSync(path)) return undefined;
+    try {
+      return JSON.parse(readFileSync(path, "utf8"));
+    } catch (err) {
+      throw new Error(`Could not read ${path}: ${(err as Error).message}. Fix or delete the file.`);
+    }
+  }
+
+  /** settings.json as it is, with whatever a later version keeps there. Privacy is in it: a file that isn't a list of settings is an error. */
+  private later(): Record<string, unknown> {
+    const raw = this.parse(this.settingsPath);
+    if (raw === undefined) return {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Could not read ${this.settingsPath}: it has to hold settings in braces, like config.json. Fix or delete the file.`);
+    return { ...(raw as Record<string, unknown>) };
   }
 
   update(change: (cfg: Config) => void): Config {

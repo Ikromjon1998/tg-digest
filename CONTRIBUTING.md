@@ -26,14 +26,17 @@ The code is in `src/`:
 | `cli.ts` | Commands (login, consent, allow, …) and the server entry point |
 | `tools.ts` | The MCP tools |
 | `telegram.ts` | Telegram access, built on teleproto |
-| `access.ts`, `format.ts`, `time.ts` | Pure logic for access, formatting and time |
+| `config.ts` | Settings, the saved login and the consent notice |
+| `permissions.ts` | The `permissions` report and the terminal confirmation of new permissions |
+| `language.ts` | The answer language: only a known language code is saved |
+| `access.ts`, `format.ts`, `time.ts`, `deliver.ts` | Pure logic for access, formatting, time and digest delivery |
 
 Skills live in `skills/`. Tests are in `test/`, and `test/fake-client.ts` is the fake account.
 
 ## Ground rules
 
 - **Safe by default.** Read-only unless the user turned on `write_tools`. Open an issue to discuss before adding anything that sends messages, deletes data or widens access.
-- **Ask the person, not the model.** Anything that widens what Claude can read or changes Telegram in a hard-to-undo way goes through the `askUser` confirmation in `tools.ts`.
+- **Ask the person, not the model.** Anything that widens what Claude can read or changes Telegram in a hard-to-undo way goes through the `askUser` confirmation in `tools.ts`. Terminal commands that grant a permission go through `changePermissions` in `permissions.ts`.
 - **Every tool** has a zod input schema, MCP annotations (`readOnlyHint` / `destructiveHint`), and tests against the fake account.
 - **Rebuild and commit `dist/`** with your change (`npm run build`). CI fails if the bundle doesn't match the source.
 - **`npm run check` passes** before you open a pull request, and user-visible changes get a line in `CHANGELOG.md`.

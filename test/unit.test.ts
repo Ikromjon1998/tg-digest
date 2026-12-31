@@ -374,7 +374,7 @@ describe("manifests", () => {
 describe("live check output", () => {
   it("removes names, links, usernames and ids, and keeps only the first line", () => {
     const out = redact(
-      `Claude isn't allowed to read "Family" (id -1001234567890). Open https://t.me/c/1234567890/5 or t.me/somegroup, or ask @alex_k. Telegram asked to slow down for 27 seconds.\nsecond line`,
+      `You aren't allowed to read "Family" (id -1001234567890). Open https://t.me/c/1234567890/5 or t.me/somegroup, or ask @alex_k. Telegram asked to slow down for 27 seconds.\nsecond line`,
     );
     expect(out).not.toMatch(/Family|1234567890|t\.me|somegroup|alex_k|second line/);
     expect(out).toContain('"…"');
